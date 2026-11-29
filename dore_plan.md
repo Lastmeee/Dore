@@ -72,12 +72,12 @@ flowchart LR
 - [x] Обезличенные ответы в `fixtures/` + тесты разбора
 
 ### A4. SoundCloud — `dore-provider-sc` · M
-- [ ] Добыча `client_id` из скриптов сайта, повторная добыча при `401`/`403`
-- [ ] Поиск треков, очистка метаданных (`Artist - Title (prod. ...)`)
-- [ ] Разбор `media.transcodings`, порядок выбора: HLS AAC → HLS MP3 → progressive → HLS Opus
-- [ ] Определение треков с DRM и превью → `UnavailableReason`
-- [ ] 🔬 Проверка `#EXT-X-MAP` и устройства сегментов
-- [ ] Fixtures + тесты разбора
+- [x] Добыча `client_id` из скриптов сайта, повторная добыча при `401`/`403`
+- [x] Поиск треков, очистка метаданных (`Artist - Title (prod. ...)`)
+- [x] Разбор `media.transcodings`, порядок выбора: HLS AAC → HLS MP3 → progressive → HLS Opus
+- [x] Определение треков с DRM и превью → `UnavailableReason`
+- [x] 🔬 Проверка `#EXT-X-MAP` и устройства сегментов
+- [x] Fixtures + тесты разбора
 
 ### A5. Единый поиск — `dore-search` · M
 - [ ] Параллельный запрос с отдельным таймаутом на каждый провайдер и отменой устаревшего поиска
