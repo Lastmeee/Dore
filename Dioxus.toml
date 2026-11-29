@@ -1,0 +1,9 @@
+[application]
+name = "dore"
+sub_package = "dore-desktop"
+asset_dir = "assets"
+
+[bundle]
+identifier = "app.dore.desktop"
+publisher = "Dore"
+resources = []

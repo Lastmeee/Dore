@@ -1,0 +1,41 @@
+# Rust / Cargo build artifacts
+/target/
+**/*.rs.bk
+
+# Dioxus CLI artifacts
+/dist/
+/.dx/
+
+# Local secrets & credentials (never commit tokens or keys)
+.env
+.env.*
+!.env.example
+.secrets/
+secrets.toml
+secrets.json
+local_config.toml
+.yandex_token
+token.txt
+*.pem
+*.key
+
+# Logs and crash reports
+/logs/
+*.log
+crash-*.txt
+crash-*.json
+
+# Local dev databases and caches
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
