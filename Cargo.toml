@@ -38,7 +38,9 @@ rand = "0.9"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "http2", "json", "gzip", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+strsim = "0.11"
 tokio = { version = "1", features = ["time", "sync"] }
+tokio-util = "0.7"
 url = "2"
 
 # Cryptography (RustCrypto: HMAC-SHA256, MD5 download-info, AES-128-CTR encraw)
