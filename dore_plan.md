@@ -44,12 +44,12 @@ flowchart LR
 ## Блок A. API
 
 ### A1. Общие модели и ошибки — `dore-domain` · M
-- [ ] `TrackUri` (`dore://yandex/...`, `dore://soundcloud/...`): разбор, вывод, тесты
-- [ ] `UnifiedTrack`, `Artist`, `Album`, `Playlist*`, `AccountInfo`, `QualityPreference`
-- [ ] `ProviderError`, `UnavailableReason`
-- [ ] `ResolvedStream`, `StreamSource`, `StreamEncryption`, `AudioCodec`, `ContainerHint`
-- [ ] Трейты: `MusicProvider`, `AuthProvider`, `UserLibraryProvider`, `RadioWaveProvider`
-- [ ] `SecretToken` с маскированием в логах
+- [x] `TrackUri` (`dore://yandex/...`, `dore://soundcloud/...`): разбор, вывод, тесты
+- [x] `UnifiedTrack`, `Artist`, `Album`, `Playlist*`, `AccountInfo`, `QualityPreference`
+- [x] `ProviderError`, `UnavailableReason`
+- [x] `ResolvedStream`, `StreamSource`, `StreamEncryption`, `AudioCodec`, `ContainerHint`
+- [x] Трейты: `MusicProvider`, `AuthProvider`, `UserLibraryProvider`, `RadioWaveProvider`
+- [x] `SecretToken` с маскированием в логах
 
 ### A2. Сетевой слой — `dore-net` · M
 - [ ] Общий `reqwest`-клиент (`rustls` + `ring`, HTTP/2), таймауты подключения и запроса
