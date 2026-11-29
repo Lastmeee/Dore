@@ -1,0 +1,20 @@
+{
+  "invocationInfo": {
+    "req-id": "sanitized-req-playlists-01",
+    "exec-duration-millis": 16
+  },
+  "result": [
+    {
+      "uid": 1092837465,
+      "kind": 1003,
+      "title": "Ночной драйв",
+      "description": "Синтвейв и электроника",
+      "trackCount": 2,
+      "revision": 42,
+      "modified": "2026-11-29T20:00:00Z",
+      "cover": {
+        "uri": "avatars.yandex.net/get-music-user-playlist/999/pl1003/%%"
+      }
+    }
+  ]
+}

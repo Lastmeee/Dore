@@ -1,0 +1,31 @@
+{
+  "invocationInfo": {
+    "req-id": "sanitized-req-tracks-batch-01",
+    "exec-duration-millis": 14
+  },
+  "result": [
+    {
+      "id": "55443322",
+      "title": "Solar Wind",
+      "durationMs": 196000,
+      "available": true,
+      "r128": {
+        "i": -12.1,
+        "tp": -0.5
+      },
+      "artists": [
+        {
+          "id": 9005,
+          "name": "Heliosphere"
+        }
+      ],
+      "albums": [
+        {
+          "id": 88002,
+          "title": "Orbit",
+          "year": 2024
+        }
+      ]
+    }
+  ]
+}

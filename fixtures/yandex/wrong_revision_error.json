@@ -1,0 +1,10 @@
+{
+  "invocationInfo": {
+    "req-id": "sanitized-req-wrong-rev-01",
+    "exec-duration-millis": 8
+  },
+  "error": {
+    "name": "wrong-revision",
+    "message": "Playlist 1003 revision mismatch: expected 43, got 41"
+  }
+}

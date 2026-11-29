@@ -1,0 +1,67 @@
+{
+  "invocationInfo": {
+    "req-id": "sanitized-req-search-01",
+    "exec-duration-millis": 28
+  },
+  "result": {
+    "type": "track",
+    "page": 0,
+    "perPage": 20,
+    "text": "arctic",
+    "tracks": {
+      "type": "track",
+      "total": 2,
+      "perPage": 20,
+      "results": [
+        {
+          "id": 43127890,
+          "realId": "43127890",
+          "title": "Midnight Sun",
+          "version": "Club Edit",
+          "durationMs": 214500,
+          "available": true,
+          "availableForPremiumUsers": true,
+          "coverUri": "avatars.yandex.net/get-music-content/12345/abcdef01/%%",
+          "contentWarning": "explicit",
+          "isrc": "RU-A01-26-00001",
+          "r128": {
+            "i": -10.42,
+            "tp": -0.15
+          },
+          "artists": [
+            {
+              "id": 9001,
+              "name": "Aurora Borealis",
+              "cover": {
+                "uri": "avatars.yandex.net/get-music-content/12345/artist01/%%"
+              }
+            }
+          ],
+          "albums": [
+            {
+              "id": 77001,
+              "title": "Polar Lights",
+              "year": 2025,
+              "coverUri": "avatars.yandex.net/get-music-content/12345/abcdef01/%%"
+            }
+          ]
+        },
+        {
+          "id": "99887766",
+          "title": "Geo Restricted Song",
+          "durationMs": 180000,
+          "available": false,
+          "availableForPremiumUsers": false,
+          "disclaimers": ["region-restricted"],
+          "artists": [
+            {
+              "id": "9002",
+              "name": "Northern Echo"
+            }
+          ],
+          "albums": []
+        }
+      ]
+    }
+  }
+}

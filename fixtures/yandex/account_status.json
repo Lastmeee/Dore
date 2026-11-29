@@ -1,0 +1,19 @@
+{
+  "invocationInfo": {
+    "req-id": "sanitized-req-account-01",
+    "exec-duration-millis": 12
+  },
+  "result": {
+    "account": {
+      "uid": 1092837465,
+      "login": "dore_listener",
+      "displayName": "Dore Listener",
+      "fullName": "Dore Test User",
+      "region": 225
+    },
+    "plus": {
+      "hasPlus": true,
+      "isTutorialCompleted": true
+    }
+  }
+}

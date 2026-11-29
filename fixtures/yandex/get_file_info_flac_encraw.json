@@ -1,0 +1,21 @@
+{
+  "invocationInfo": {
+    "req-id": "sanitized-req-file-info-01",
+    "exec-duration-millis": 19
+  },
+  "result": {
+    "downloadInfo": {
+      "trackId": "43127890",
+      "quality": "lossless",
+      "codec": "flac",
+      "bitrate": 1045,
+      "transport": "encraw",
+      "key": "00112233445566778899aabbccddeeff",
+      "url": "https://s99vla.storage.yandex.net/get-flac/encraw-sample/43127890.flac",
+      "urls": [
+        "https://s99vla.storage.yandex.net/get-flac/encraw-sample/43127890.flac"
+      ],
+      "realId": "43127890"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "invocationInfo": {
+    "req-id": "sanitized-req-likes-01",
+    "exec-duration-millis": 15
+  },
+  "result": {
+    "library": {
+      "uid": 1092837465,
+      "revision": 77,
+      "tracks": [
+        {
+          "id": "43127890",
+          "albumId": "77001",
+          "timestamp": "2026-11-29T18:30:00Z"
+        },
+        {
+          "id": 55443322,
+          "albumId": 88002,
+          "timestamp": "2026-11-28T10:15:00Z"
+        }
+      ]
+    }
+  }
+}

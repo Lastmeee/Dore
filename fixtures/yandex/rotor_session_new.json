@@ -1,0 +1,26 @@
+{
+  "invocationInfo": {
+    "req-id": "sanitized-req-rotor-new-01",
+    "exec-duration-millis": 35
+  },
+  "result": {
+    "radioSessionId": "sess-ym-wave-001",
+    "batchId": "batch-wave-001",
+    "pumpkin": false,
+    "sequence": [
+      {
+        "type": "track",
+        "liked": true,
+        "track": {
+          "id": "43127890",
+          "title": "Midnight Sun",
+          "durationMs": 214500,
+          "available": true,
+          "r128": { "i": -10.42, "tp": -0.15 },
+          "artists": [{ "id": 9001, "name": "Aurora Borealis" }],
+          "albums": [{ "id": 77001, "title": "Polar Lights", "year": 2025 }]
+        }
+      }
+    ]
+  }
+}
