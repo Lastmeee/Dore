@@ -28,7 +28,7 @@ pub struct YandexProviderConfig {
     pub file_info_hmac_key: String,
     /// MD5 salt for classic `/download-info` CDN URL signing.
     pub download_info_salt: String,
-    /// Whether `flac-mp4` may be requested in `/get-file-info` (disabled by default until A7 confirms `symphonia` support).
+    /// Whether `flac-mp4` may be requested in `/get-file-info` (verified supported in `symphonia 0.6` `isomp4` + `flac` in Stage A7).
     pub allow_flac_mp4: bool,
     /// Maximum number of track IDs sent in a single `POST /tracks` batch request.
     pub tracks_batch_size: usize,
@@ -44,7 +44,7 @@ impl Default for YandexProviderConfig {
             accept_language: "ru".to_owned(),
             file_info_hmac_key: DEFAULT_FILE_INFO_HMAC_KEY.to_owned(),
             download_info_salt: DEFAULT_DOWNLOAD_INFO_SALT.to_owned(),
-            allow_flac_mp4: false,
+            allow_flac_mp4: true,
             tracks_batch_size: 200,
             artwork_size: "400x400".to_owned(),
         }

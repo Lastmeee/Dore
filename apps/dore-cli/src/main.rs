@@ -19,8 +19,8 @@ use dore_provider_yandex::{YandexMusicProvider, YandexProviderConfig};
 use dore_search::SearchScope;
 
 use crate::commands::{
-    CliContext, cmd_download, cmd_likes, cmd_login, cmd_logout, cmd_playlists, cmd_resolve,
-    cmd_search, cmd_wave, cmd_whoami, parse_track_uri,
+    CliContext, cmd_download, cmd_likes, cmd_login, cmd_logout, cmd_play, cmd_playlists,
+    cmd_resolve, cmd_search, cmd_wave, cmd_whoami, parse_track_uri,
 };
 use crate::token_store::load_yandex_token;
 
@@ -39,8 +39,8 @@ struct Cli {
     #[arg(long, env = "DORE_PROXY_URL", global = true)]
     proxy: Option<String>,
 
-    /// Allow requesting `flac-mp4` from Yandex `/get-file-info` (Stage 0 / A7 experiment).
-    #[arg(long, global = true)]
+    /// Allow requesting `flac-mp4` from Yandex `/get-file-info` (enabled by default after Stage A7 verification).
+    #[arg(long, default_value_t = true, global = true)]
     allow_flac_mp4: bool,
 
     /// Enable verbose debug logs (tokens and signatures remain masked).
@@ -169,6 +169,23 @@ enum Commands {
         #[arg(long)]
         kind: Option<String>,
     },
+    /// Воспроизвести локальный файл (MP3/AAC/FLAC/flac-mp4/Opus), HTTP-ссылку или `TrackUri` с перемоткой.
+    Play {
+        /// Локальный путь к файлу, HTTP(S) URL или `dore://...` URI.
+        target: String,
+        /// Предпочитаемое качество (для `TrackUri`).
+        #[arg(long, value_enum, default_value_t = QualityArg::Lossless)]
+        quality: QualityArg,
+        /// Начальная позиция перемотки в секундах.
+        #[arg(long)]
+        seek: Option<f64>,
+        /// Ограничить длительность воспроизведения в секундах (удобно для быстрой проверки).
+        #[arg(long)]
+        max_secs: Option<f64>,
+        /// Громкость вывода (`0.0..=1.0`).
+        #[arg(long, default_value_t = 0.85)]
+        volume: f32,
+    },
     /// Запустить «Мою волну» (несколько батчей подряд с отправкой feedback в Rotor).
     Wave {
         /// Сид волны (`user:onyourwave`, `genre:rock`, `mood:calm`, `track:123` и т.д.).
@@ -280,6 +297,13 @@ async fn main() -> Result<()> {
             remove,
         } => cmd_likes(&ctx, limit, since_revision, &add, &remove).await,
         Commands::Playlists { kind } => cmd_playlists(&ctx, kind.as_deref()).await,
+        Commands::Play {
+            target,
+            quality,
+            seek,
+            max_secs,
+            volume,
+        } => cmd_play(&ctx, &target, quality.into(), seek, max_secs, volume).await,
         Commands::Wave {
             seed,
             batches,

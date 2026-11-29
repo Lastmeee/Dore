@@ -7,6 +7,22 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+aes.workspace = true
+cipher.workspace = true
+cpal.workspace = true
+ctr.workspace = true
+dore-domain.workspace = true
+dore-net.workspace = true
+http.workspace = true
+rtrb.workspace = true
+symphonia.workspace = true
+symphonia-adapter-libopus.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }
 
 [lints]
 workspace = true

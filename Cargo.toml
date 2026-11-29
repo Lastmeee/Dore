@@ -23,6 +23,7 @@ publish = false
 
 [workspace.dependencies]
 # Internal workspace crates
+dore-audio = { path = "crates/dore-audio" }
 dore-domain = { path = "crates/dore-domain" }
 dore-net = { path = "crates/dore-net" }
 dore-provider-sc = { path = "crates/dore-provider-sc" }
@@ -31,6 +32,12 @@ dore-search = { path = "crates/dore-search" }
 
 # UI framework (pinned stable 0.7 release)
 dioxus = { version = "0.7.10", features = ["desktop"] }
+
+# Audio decoding, output & lock-free ring buffer
+cpal = "0.18"
+rtrb = "0.4"
+symphonia = { version = "0.6", default-features = false, features = ["opt-simd", "all-meta", "mp3", "aac", "flac", "isomp4", "ogg", "vorbis", "pcm"] }
+symphonia-adapter-libopus = "0.3"
 
 # CLI & OS credentials
 clap = { version = "4", features = ["derive", "env"] }

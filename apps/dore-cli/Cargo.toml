@@ -10,6 +10,7 @@ publish.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
+dore-audio.workspace = true
 dore-domain.workspace = true
 dore-net.workspace = true
 dore-provider-sc.workspace = true

@@ -1,18 +1,20 @@
 //! Implementation of `dore-cli` subcommands for Stage 0 / Block A API diagnostics.
 
-use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::{self, BufRead, Cursor, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
+use dore_audio::{AudioDecoderSession, HttpRangeMediaSource, PlayOptions, play_session_blocking};
 use dore_domain::{
-    AuthProvider, LikedSyncSnapshot, MusicProvider, ProviderKind, QualityPreference,
+    AuthProvider, ContainerHint, LikedSyncSnapshot, MusicProvider, ProviderKind, QualityPreference,
     RadioWaveProvider, SecretToken, StreamSource, TrackAvailability, TrackUri, UnifiedTrack,
     UserLibraryProvider, WaveFeedbackEvent, WaveFeedbackKind, WaveSeed, WaveSettings,
 };
-use dore_net::NetClient;
+use dore_net::{NetClient, NetRequest, TimeoutKind};
 use dore_provider_sc::SoundCloudProvider;
 use dore_provider_yandex::YandexMusicProvider;
 use dore_search::{ProviderSearchStatus, SearchAggregator, SearchConfig, SearchScope};
@@ -522,6 +524,172 @@ pub async fn cmd_wave(
     }
 
     Ok(())
+}
+
+/// Plays a local audio file (`MP3`/`AAC`/`FLAC`/`flac-mp4`/`Ogg Opus`), direct HTTP URL,
+/// or `TrackUri` directly over the network with optional seeking through `dore-audio` (`symphonia` + `libopus` + `cpal`).
+pub async fn cmd_play(
+    ctx: &CliContext,
+    target: &str,
+    quality: QualityPreference,
+    seek_secs: Option<f64>,
+    max_secs: Option<f64>,
+    volume: f32,
+) -> Result<()> {
+    let options = PlayOptions {
+        seek_to: seek_secs
+            .filter(|&s| s.is_finite() && s >= 0.0)
+            .map(Duration::from_secs_f64),
+        max_duration: max_secs
+            .filter(|&s| s.is_finite() && s > 0.0)
+            .map(Duration::from_secs_f64),
+        volume: volume.clamp(0.0, 1.0),
+    };
+
+    let rt_handle = tokio::runtime::Handle::current();
+
+    if target.starts_with("dore://") {
+        let uri = parse_track_uri(target)?;
+        let resolved = resolve_for_uri(ctx, &uri, quality).await?;
+        let net = ctx.net.clone();
+        let sc = Arc::clone(&ctx.soundcloud);
+        let provider = uri.provider();
+
+        let report = match resolved.source {
+            StreamSource::Progressive {
+                url,
+                encryption,
+                container,
+                ..
+            } => tokio::task::spawn_blocking(move || -> Result<_> {
+                let source = HttpRangeMediaSource::open(net, rt_handle, provider, url, encryption)
+                    .context("не удалось открыть сетевой поток")?;
+                let session = AudioDecoderSession::open(Box::new(source), Some(container), None)
+                    .context("не удалось инициализировать декодер потока")?;
+                play_session_blocking(session, options).context("ошибка воспроизведения потока")
+            })
+            .await
+            .context("поток воспроизведения аварийно завершился")??,
+            StreamSource::Hls {
+                manifest_url,
+                container,
+            } => {
+                // Prototype A7 HLS playback: buffer `#EXT-X-MAP` + segments and feed Symphonia
+                let manifest = sc
+                    .fetch_hls_manifest(&manifest_url, container)
+                    .await
+                    .context("не удалось загрузить HLS-манифест")?;
+                let mut assembled = Vec::new();
+                if let Some(init_map) = &manifest.primary_init_map {
+                    let init = net
+                        .send_bytes(
+                            NetRequest::get(ProviderKind::SoundCloud, &init_map.url)
+                                .timeout_kind(TimeoutKind::StreamChunk),
+                        )
+                        .await
+                        .context("не удалось скачать init-сегмент #EXT-X-MAP")?;
+                    assembled.extend_from_slice(&init.body);
+                }
+                for seg in &manifest.segments {
+                    let part = net
+                        .send_bytes(
+                            NetRequest::get(ProviderKind::SoundCloud, &seg.url)
+                                .timeout_kind(TimeoutKind::StreamChunk),
+                        )
+                        .await
+                        .with_context(|| {
+                            format!("не удалось скачать HLS-сегмент #{}", seg.index)
+                        })?;
+                    assembled.extend_from_slice(&part.body);
+                }
+                let detected = manifest.detected_container;
+                tokio::task::spawn_blocking(move || -> Result<_> {
+                    let session = AudioDecoderSession::open(
+                        Box::new(Cursor::new(assembled)),
+                        Some(detected),
+                        None,
+                    )
+                    .context("не удалось декодировать собранный HLS-поток")?;
+                    play_session_blocking(session, options).context("ошибка воспроизведения HLS")
+                })
+                .await
+                .context("поток воспроизведения аварийно завершился")??
+            }
+        };
+
+        print_playback_report(&report);
+        return Ok(());
+    }
+
+    if target.starts_with("http://") || target.starts_with("https://") {
+        let net = ctx.net.clone();
+        let url = target.to_owned();
+        let hint = infer_container_from_path(target);
+        let report = tokio::task::spawn_blocking(move || -> Result<_> {
+            let source =
+                HttpRangeMediaSource::open(net, rt_handle, ProviderKind::Yandex, url, None)
+                    .context("не удалось открыть HTTP-поток")?;
+            let session = AudioDecoderSession::open(Box::new(source), hint, None)
+                .context("не удалось открыть декодер HTTP-потока")?;
+            play_session_blocking(session, options).context("ошибка воспроизведения HTTP-потока")
+        })
+        .await
+        .context("поток воспроизведения аварийно завершился")??;
+        print_playback_report(&report);
+        return Ok(());
+    }
+
+    let path = PathBuf::from(target);
+    let ext_hint = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(ToOwned::to_owned);
+    let hint = infer_container_from_path(target);
+    let report = tokio::task::spawn_blocking(move || -> Result<_> {
+        let file = File::open(&path)
+            .with_context(|| format!("не удалось открыть локальный файл {}", path.display()))?;
+        let session = AudioDecoderSession::open(Box::new(file), hint, ext_hint.as_deref())
+            .context("не удалось открыть декодер локального файла")?;
+        play_session_blocking(session, options).context("ошибка воспроизведения файла")
+    })
+    .await
+    .context("поток воспроизведения аварийно завершился")??;
+
+    print_playback_report(&report);
+    Ok(())
+}
+
+fn infer_container_from_path(raw: &str) -> Option<ContainerHint> {
+    let clean = raw.split('?').next().unwrap_or(raw);
+    let ext = Path::new(clean)
+        .extension()
+        .and_then(|e| e.to_str())?
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "mp3" => Some(ContainerHint::Mp3),
+        "aac" => Some(ContainerHint::Adts),
+        "flac" => Some(ContainerHint::Flac),
+        "mp4" | "m4a" | "m4s" => Some(ContainerHint::Mp4),
+        "ogg" | "opus" => Some(ContainerHint::Ogg),
+        _ => None,
+    }
+}
+
+fn print_playback_report(report: &dore_audio::PlaybackReport) {
+    println!(
+        "Воспроизведение завершено: формат={}, декодер={}, {} Гц / {} кан.",
+        report.stream_info.format_name,
+        report.stream_info.decoder_name,
+        report.stream_info.sample_rate,
+        report.stream_info.channels,
+    );
+    println!(
+        "Устройство вывода: {} ({} Гц / {} кан., выведено {} фреймов)",
+        report.output_device,
+        report.output_sample_rate,
+        report.output_channels,
+        report.frames_played,
+    );
 }
 
 async fn resolve_for_uri(
