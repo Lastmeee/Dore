@@ -8,6 +8,28 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+dore-domain.workspace = true
+dore-net.workspace = true
+dore-provider-sc.workspace = true
+dore-provider-yandex.workspace = true
+dore-search.workspace = true
+futures-util.workspace = true
+http.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "fs", "io-util"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { workspace = true, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { workspace = true, features = ["sync-secret-service"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }
 
 [lints]
 workspace = true

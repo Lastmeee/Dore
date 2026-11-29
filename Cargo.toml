@@ -25,9 +25,17 @@ publish = false
 # Internal workspace crates
 dore-domain = { path = "crates/dore-domain" }
 dore-net = { path = "crates/dore-net" }
+dore-provider-sc = { path = "crates/dore-provider-sc" }
+dore-provider-yandex = { path = "crates/dore-provider-yandex" }
+dore-search = { path = "crates/dore-search" }
 
 # UI framework (pinned stable 0.7 release)
 dioxus = { version = "0.7.10", features = ["desktop"] }
+
+# CLI & OS credentials
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = "0.3"
+keyring = "3"
 
 # Async, networking & streaming protocols
 bytes = "1"
