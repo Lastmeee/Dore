@@ -114,6 +114,14 @@ impl ClientIdManager {
         self.state.lock().await.client_id.clone()
     }
 
+    /// Clears the cached `client_id` and refresh cooldown so the next request scrapes a fresh ID
+    /// (used when the user explicitly clicks Retry after SoundCloud degradation).
+    pub async fn invalidate(&self) {
+        let mut guard = self.state.lock().await;
+        guard.client_id = None;
+        guard.last_scraped_at = None;
+    }
+
     /// Returns the cached `client_id`, or scrapes it from `web_base_url` if none is cached yet.
     pub async fn get_or_fetch(&self, net: &NetClient) -> Result<String, ProviderError> {
         let mut guard = self.state.lock().await;
@@ -162,29 +170,34 @@ impl ClientIdManager {
 
     async fn scrape_fresh_client_id(&self, net: &NetClient) -> Result<String, ProviderError> {
         let html_resp = net
-            .send_bytes(NetRequest::get(
-                ProviderKind::SoundCloud,
-                &self.web_base_url,
-            ))
+            .send_bytes(
+                NetRequest::get(ProviderKind::SoundCloud, &self.web_base_url)
+                    .defer_circuit_success(),
+            )
             .await?;
         let html = String::from_utf8_lossy(&html_resp.body);
 
         // Sometimes inline config scripts contain `client_id` directly
         if let Some(inline_id) = extract_client_id_from_script(&html) {
+            net.record_provider_success(ProviderKind::SoundCloud);
             return Ok(inline_id);
         }
 
         let script_urls = extract_script_urls(&html, &self.web_base_url);
         if script_urls.is_empty() {
-            return Err(ProviderError::ApiChanged(
+            let err = ProviderError::ApiChanged(
                 "не найдены ссылки на JS-скрипты на странице SoundCloud".to_owned(),
-            ));
+            );
+            net.record_provider_failure(ProviderKind::SoundCloud, &err);
+            return Err(err);
         }
 
         // SoundCloud places its main application config in the last asset bundles
         for script_url in script_urls.iter().rev().take(self.max_bundles) {
             match net
-                .send_bytes(NetRequest::get(ProviderKind::SoundCloud, script_url))
+                .send_bytes(
+                    NetRequest::get(ProviderKind::SoundCloud, script_url).defer_circuit_success(),
+                )
                 .await
             {
                 Ok(js_resp) => {
@@ -193,6 +206,7 @@ impl ClientIdManager {
                         tracing::info!(
                             "successfully extracted SoundCloud client_id from JS bundle"
                         );
+                        net.record_provider_success(ProviderKind::SoundCloud);
                         return Ok(found);
                     }
                 }
@@ -206,9 +220,11 @@ impl ClientIdManager {
             }
         }
 
-        Err(ProviderError::ApiChanged(
+        let err = ProviderError::ApiChanged(
             "не удалось найти client_id в скриптах SoundCloud".to_owned(),
-        ))
+        );
+        net.record_provider_failure(ProviderKind::SoundCloud, &err);
+        Err(err)
     }
 }
 

@@ -68,6 +68,31 @@ impl CircuitBreaker {
         }
     }
 
+    /// Records a post-HTTP provider success (completing a deferred-success request after HTML/JSON
+    /// parsing succeeded).
+    pub fn record_external_success(&self) {
+        self.on_success(false);
+    }
+
+    /// Records a post-HTTP provider failure (such as `ProviderError::ApiChanged` when HTML/JSON
+    /// parsing fails despite an HTTP 200 response) against this circuit breaker.
+    pub fn record_external_failure(&self, err: &ProviderError) {
+        self.on_failure(err);
+    }
+
+    /// Immediately resets the circuit breaker back to `Closed` with zero failures
+    /// (used when the user explicitly clicks Retry or after proxy reconfiguration).
+    pub fn reset(&self) {
+        let mut guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = State::Closed {
+            consecutive_failures: 0,
+        };
+        tracing::info!(provider = %self.provider, "circuit breaker manually reset to closed");
+    }
+
     /// Inspects the current circuit state without mutating probe state.
     #[must_use]
     pub fn snapshot(&self) -> CircuitStateSnapshot {
@@ -245,6 +270,15 @@ impl CircuitPermit {
     pub fn record_success(mut self) {
         self.completed = true;
         self.breaker.on_success(self.is_probe);
+    }
+
+    /// Marks transport complete while deferring semantic success/failure to the caller
+    /// (so an HTTP 200 whose HTML/JSON fails to parse does not wipe `consecutive_failures`).
+    pub fn finish_deferred(mut self) {
+        self.completed = true;
+        if self.is_probe {
+            self.breaker.release_aborted_probe();
+        }
     }
 
     /// Records the final error of a request (after retries have been exhausted).

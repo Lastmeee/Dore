@@ -1,0 +1,96 @@
+//! Cross-platform application directory resolution via `directories` (architecture sections 11 & 14).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use directories::ProjectDirs;
+
+/// Resolved filesystem paths used by Dore across Windows and Linux.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppPaths {
+    /// Configuration directory (`settings.json`, `startup_state.json`).
+    pub config_dir: PathBuf,
+    /// Persistent application data directory (`dore.db`, `backups/`, `quarantine/`).
+    pub data_dir: PathBuf,
+    /// Disk chunk cache directory (`audio_cache/`).
+    pub cache_dir: PathBuf,
+    /// Rotating log files and crash reports directory.
+    pub logs_dir: PathBuf,
+}
+
+impl AppPaths {
+    /// Resolves OS-standard directories for Dore via `directories::ProjectDirs`
+    /// (honoring `DORE_DATA_ROOT` when explicitly set for portable/isolated runs).
+    #[must_use]
+    pub fn resolve() -> Self {
+        if let Some(root) = std::env::var_os("DORE_DATA_ROOT")
+            && !root.is_empty()
+        {
+            return Self::in_root(PathBuf::from(root));
+        }
+
+        if let Some(proj) = ProjectDirs::from("app", "dore", "dore") {
+            let config_dir = proj.config_dir().to_path_buf();
+            let data_dir = proj.data_dir().to_path_buf();
+            let cache_dir = proj.cache_dir().to_path_buf();
+            let logs_dir = proj.data_local_dir().join("logs");
+            return Self {
+                config_dir,
+                data_dir,
+                cache_dir,
+                logs_dir,
+            };
+        }
+
+        // Fallback if OS home directory environment is completely unavailable
+        let base = std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(".dore");
+        Self::in_root(&base)
+    }
+
+    /// Creates a self-contained [`AppPaths`] rooted inside `root` (useful for tests & portable runs).
+    #[must_use]
+    pub fn in_root(root: impl AsRef<Path>) -> Self {
+        let base = root.as_ref();
+        Self {
+            config_dir: base.join("config"),
+            data_dir: base.join("data"),
+            cache_dir: base.join("cache"),
+            logs_dir: base.join("logs"),
+        }
+    }
+
+    /// Ensures all application directories exist on disk.
+    pub fn ensure_dirs(&self) -> Result<(), std::io::Error> {
+        fs::create_dir_all(&self.config_dir)?;
+        fs::create_dir_all(&self.data_dir)?;
+        fs::create_dir_all(&self.cache_dir)?;
+        fs::create_dir_all(&self.logs_dir)?;
+        Ok(())
+    }
+
+    /// Path to the JSON user settings file (`settings.json`).
+    #[must_use]
+    pub fn settings_file(&self) -> PathBuf {
+        self.config_dir.join("settings.json")
+    }
+
+    /// Path to the startup crash-counter state file (`startup_state.json`).
+    #[must_use]
+    pub fn startup_state_file(&self) -> PathBuf {
+        self.config_dir.join("startup_state.json")
+    }
+
+    /// Path to the encrypted audio chunk disk cache directory.
+    #[must_use]
+    pub fn audio_cache_dir(&self) -> PathBuf {
+        self.cache_dir.join("audio_cache")
+    }
+
+    /// Path to the SQLite database file (`dore.db`).
+    #[must_use]
+    pub fn database_file(&self) -> PathBuf {
+        self.data_dir.join("dore.db")
+    }
+}

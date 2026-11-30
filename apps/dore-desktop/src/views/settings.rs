@@ -1,0 +1,355 @@
+//! `SettingsView`: audio quality, cache size, HTTP(S) proxy, R128 normalization, simplified visuals,
+//! logs directory launcher, Yandex account logout, and MockCore fault-simulation controls.
+
+use dioxus::prelude::*;
+use dore_core::{AppSettings, AuthStatus, FaultSimulation, UiCommand};
+use dore_domain::QualityPreference;
+
+use crate::state::{AppRoute, UiContext};
+
+#[component]
+pub fn SettingsView() -> Element {
+    let mut ctx = use_context::<UiContext>();
+    let app = ctx.app.read();
+    let settings = app.settings.clone();
+    let auth = app.auth.clone();
+    let is_mock = app.is_mock_audio;
+    let fault_sim = app.fault_simulation;
+    drop(app);
+    let health = ctx.health.read().clone();
+
+    let mut proxy_draft = use_signal(|| settings.proxy_url.clone());
+
+    let save_settings = move |next: AppSettings| {
+        ctx.dispatch(UiCommand::UpdateSettings(next));
+    };
+
+    let fault_modes = [
+        FaultSimulation::None,
+        FaultSimulation::Offline,
+        FaultSimulation::YandexAuthRequired,
+        FaultSimulation::SoundCloudDegraded,
+        FaultSimulation::YandexDegraded,
+    ];
+
+    rsx! {
+        div { class: "view-enter",
+            div { class: "section-header",
+                h1 { class: "section-title", style: "font-size: 24px;", "Настройки" }
+            }
+
+            div { class: "settings-grid",
+                // Account card
+                section { class: "settings-card",
+                    h3 { style: "margin: 0; font-size: 16px;", "Аккаунт Яндекс Музыки" }
+                    match auth {
+                        AuthStatus::Authenticated(info) => {
+                            let name = info.display_name.unwrap_or_else(|| info.login.clone());
+                            let uid = info.uid;
+                            let plus = info.has_plus;
+                            rsx! {
+                                div { class: "settings-row",
+                                    div { class: "settings-label",
+                                        strong { "{name} (@{info.login})" }
+                                        span {
+                                            if plus {
+                                                "UID: {uid} · Яндекс Плюс активен (FLAC Lossless доступен)"
+                                            } else {
+                                                "UID: {uid} · Без подписки Плюс (lossless автоматически отключён)"
+                                            }
+                                        }
+                                    }
+                                    button {
+                                        class: "btn btn-danger btn-sm",
+                                        onclick: move |_| ctx.dispatch(UiCommand::Logout),
+                                        "Выйти из аккаунта"
+                                    }
+                                }
+                            }
+                        }
+                        AuthStatus::Checking => rsx! {
+                            div { class: "settings-row",
+                                span { style: "color: var(--ink-secondary);", "Проверка сохранённой сессии…" }
+                            }
+                        },
+                        AuthStatus::Expired { .. } | AuthStatus::SignedOut => rsx! {
+                            div { class: "settings-row",
+                                div { class: "settings-label",
+                                    strong { "Вход не выполнен" }
+                                    span { "Токен хранится в системном хранилище (keyring). SoundCloud работает без входа." }
+                                }
+                                button {
+                                    class: "btn btn-primary btn-sm",
+                                    onclick: move |_| ctx.navigate(AppRoute::Login),
+                                    "Войти в Яндекс"
+                                }
+                            }
+                        },
+                    }
+                }
+
+                // Audio quality & normalization
+                section { class: "settings-card",
+                    h3 { style: "margin: 0; font-size: 16px;", "Звук и качество" }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong { "Предпочтительное качество потока" }
+                            span { "При недоступности FLAC автоматически выполняется откат на AAC/MP3 320 kbps." }
+                        }
+                        div { class: "segmented-tabs",
+                            button {
+                                class: if settings.quality == QualityPreference::Lossless { "seg-tab active" } else { "seg-tab" },
+                                onclick: {
+                                    let mut s = settings.clone();
+                                    s.quality = QualityPreference::Lossless;
+                                    move |_| save_settings(s.clone())
+                                },
+                                "Lossless (FLAC)"
+                            }
+                            button {
+                                class: if settings.quality == QualityPreference::High { "seg-tab active" } else { "seg-tab" },
+                                onclick: {
+                                    let mut s = settings.clone();
+                                    s.quality = QualityPreference::High;
+                                    move |_| save_settings(s.clone())
+                                },
+                                "Высокое (320)"
+                            }
+                            button {
+                                class: if settings.quality == QualityPreference::Economy { "seg-tab active" } else { "seg-tab" },
+                                onclick: {
+                                    let mut s = settings.clone();
+                                    s.quality = QualityPreference::Economy;
+                                    move |_| save_settings(s.clone())
+                                },
+                                "Экономия"
+                            }
+                        }
+                    }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong { "Нормализация громкости (EBU R128 + мягкий лимитер)" }
+                            span { "Выравнивает громкость треков ЯМ (по полю r128) и SoundCloud без клиппинга." }
+                        }
+                        button {
+                            class: if settings.normalization_enabled { "btn btn-primary btn-sm" } else { "btn btn-secondary btn-sm" },
+                            onclick: {
+                                let mut s = settings.clone();
+                                s.normalization_enabled = !s.normalization_enabled;
+                                move |_| save_settings(s.clone())
+                            },
+                            if settings.normalization_enabled { "Включена" } else { "Выключена" }
+                        }
+                    }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong { "Плавный переход (Crossfade)" }
+                            span { "0 мс — только gapless-переход без наложения." }
+                        }
+                        div { style: "display: flex; align-items: center; gap: 10px; width: 220px;",
+                            input {
+                                r#type: "range",
+                                class: "range-slider",
+                                min: "0",
+                                max: "6000",
+                                step: "500",
+                                value: "{settings.crossfade_ms}",
+                                onchange: {
+                                    let s = settings.clone();
+                                    move |e| {
+                                        if let Ok(val) = e.value().parse::<u32>() {
+                                            let mut next = s.clone();
+                                            next.crossfade_ms = val;
+                                            save_settings(next);
+                                        }
+                                    }
+                                },
+                            }
+                            span { class: "tabular-nums", style: "font-size: 12px; min-width: 58px; text-align: right;",
+                                "{settings.crossfade_ms} мс"
+                            }
+                        }
+                    }
+                }
+
+                // Cache & Network Proxy
+                section { class: "settings-card",
+                    h3 { style: "margin: 0; font-size: 16px;", "Кеш и сеть" }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong { "Лимит дискового аудио-кеша (зашифрованные чанки)" }
+                            span { class: "tabular-nums",
+                                "Использовано ~{settings.cache_used_mb} МБ из {settings.cache_limit_mb} МБ"
+                            }
+                        }
+                        div { style: "display: flex; align-items: center; gap: 10px;",
+                            div { style: "width: 160px;",
+                                input {
+                                    r#type: "range",
+                                    class: "range-slider",
+                                    min: "512",
+                                    max: "8192",
+                                    step: "512",
+                                    value: "{settings.cache_limit_mb}",
+                                    onchange: {
+                                        let s = settings.clone();
+                                        move |e| {
+                                            if let Ok(mb) = e.value().parse::<u32>() {
+                                                let mut next = s.clone();
+                                                next.cache_limit_mb = mb;
+                                                save_settings(next);
+                                            }
+                                        }
+                                    },
+                                }
+                            }
+                            button {
+                                class: "btn btn-secondary btn-sm",
+                                onclick: move |_| ctx.dispatch(UiCommand::ClearAudioCache),
+                                "Очистить кеш"
+                            }
+                        }
+                    }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong { "HTTP(S) прокси (опционально)" }
+                            span { "Например: http://127.0.0.1:8080 (оставьте пустым для прямого соединения)" }
+                        }
+                        div { style: "display: flex; align-items: center; gap: 8px; width: 320px;",
+                            input {
+                                class: "input-field",
+                                style: "padding: 7px 11px;",
+                                placeholder: "http://127.0.0.1:8080",
+                                value: "{proxy_draft}",
+                                oninput: move |e| proxy_draft.set(e.value()),
+                            }
+                            button {
+                                class: "btn btn-secondary btn-sm",
+                                onclick: {
+                                    let s = settings.clone();
+                                    move |_| {
+                                        let mut next = s.clone();
+                                        next.proxy_url = proxy_draft.read().trim().to_owned();
+                                        save_settings(next);
+                                    }
+                                },
+                                "Сохранить"
+                            }
+                        }
+                    }
+                }
+
+                // Visuals & Logs
+                section { class: "settings-card",
+                    h3 { style: "margin: 0; font-size: 16px;", "Интерфейс и диагностика" }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong { "Упрощённый визуал (без blur / WebKitGTK)" }
+                            span { "Отключает тяжёлые фильтры backdrop-filter и свечение для экономии GPU." }
+                        }
+                        button {
+                            class: if settings.simplified_visuals { "btn btn-primary btn-sm" } else { "btn btn-secondary btn-sm" },
+                            onclick: {
+                                let mut s = settings.clone();
+                                s.simplified_visuals = !s.simplified_visuals;
+                                move |_| save_settings(s.clone())
+                            },
+                            if settings.simplified_visuals { "Упрощённый" } else { "Полный (стекло)" }
+                        }
+                    }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong { "Папка логов и crash-отчётов" }
+                            span { style: "font-family: var(--font-mono); font-size: 11.5px;", "{settings.logs_dir}" }
+                        }
+                        button {
+                            class: "btn btn-secondary btn-sm",
+                            onclick: {
+                                let dir = settings.logs_dir.clone();
+                                move |_| open_logs_folder(&dir)
+                            },
+                            "Открыть папку логов"
+                        }
+                    }
+
+                    if health.safe_mode {
+                        div { class: "settings-row",
+                            div { class: "settings-label",
+                                strong { "Безопасный режим активен" }
+                                span { "Автосинхронизация и восстановление очереди приостановлены после повторных сбоев старта." }
+                            }
+                            div { style: "display: flex; align-items: center; gap: 8px;",
+                                button {
+                                    class: "btn btn-secondary btn-sm",
+                                    onclick: move |_| ctx.dispatch(UiCommand::ClearAudioCache),
+                                    "Сбросить кеш"
+                                }
+                                button {
+                                    class: "btn btn-primary btn-sm",
+                                    onclick: move |_| ctx.dispatch(UiCommand::ExitSafeMode),
+                                    "Выйти"
+                                }
+                            }
+                        }
+                    }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong { "О приложении Dore" }
+                            span {
+                                "Версия v{env!(\"CARGO_PKG_VERSION\")} · Rust + Dioxus Desktop · Яндекс Музыка + SoundCloud"
+                            }
+                        }
+                        span { class: "badge badge-lossless", "v{env!(\"CARGO_PKG_VERSION\")}" }
+                    }
+                }
+
+                // MockCore fault-injection panel (Block B verification)
+                if is_mock {
+                    section { class: "settings-card", style: "border-color: rgba(255, 207, 77, 0.28);",
+                        div { style: "display: flex; align-items: center; justify-content: space-between;",
+                            h3 { style: "margin: 0; font-size: 16px;", "MockCore · проверка состояний ошибок (Блок B)" }
+                            span { class: "badge badge-hybrid", "Имитация ядра" }
+                        }
+                        p { style: "margin: 0; font-size: 12.5px; color: var(--ink-secondary);",
+                            "Переключайте режимы отказов, чтобы проверить HealthBanner, деградацию поиска и экран входа без отключения реального интернета."
+                        }
+                        div { class: "chip-row",
+                            for mode in fault_modes {
+                                button {
+                                    key: "{mode.label()}",
+                                    class: if fault_sim == mode { "chip active" } else { "chip" },
+                                    onclick: move |_| ctx.dispatch(UiCommand::SetFaultSimulation(mode)),
+                                    "{mode.label()}"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn open_logs_folder(path: &str) {
+    let _ = std::fs::create_dir_all(path);
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(path).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(path).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}

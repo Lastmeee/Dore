@@ -1,9 +1,24 @@
 [application]
-name = "dore"
+name = "Dore"
 sub_package = "dore-desktop"
 asset_dir = "assets"
 
 [bundle]
 identifier = "app.dore.desktop"
 publisher = "Dore"
+category = "Music"
+copyright = "Copyright (c) 2026 Dore"
+short_description = "Dore - Desktop music player for Yandex Music and SoundCloud"
+long_description = "Dore combines Yandex Music (My Wave, likes, cloud playlists, FLAC Lossless) and SoundCloud into unified search, hybrid playlists, and gapless playback."
+icon = [
+    "assets/icon.ico",
+    "assets/icon.png",
+]
 resources = []
+
+[bundle.windows]
+webview_install_mode = { EmbedBootstrapper = { silent = true } }
+
+[bundle.windows.nsis]
+installer_icon = "assets/icon.ico"
+install_mode = "CurrentUser"

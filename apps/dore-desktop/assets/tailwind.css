@@ -1,0 +1,44 @@
+@import "tailwindcss";
+
+@theme {
+  /* Palette — Nocturnal Velvet Dark Theme */
+  --color-canvas: #08090d;
+  --color-surface: #11131c;
+  --color-surface-elevated: #181c29;
+  --color-surface-hover: #202536;
+
+  --color-ink-primary: #f4f6fb;
+  --color-ink-secondary: #9ca3b8;
+  --color-ink-muted: #646c82;
+
+  --color-accent: #ffcf4d;
+  --color-accent-warm: #ff6b4a;
+  --color-accent-violet: #8b5cf6;
+  --color-yandex: #ffcc00;
+  --color-soundcloud: #ff5500;
+  --color-lossless: #38bdf8;
+  --color-success: #22c55e;
+  --color-warning: #f59e0b;
+  --color-danger: #ef4444;
+
+  /* Typography */
+  --font-sans: "Inter", "Manrope", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, monospace;
+
+  /* Spacing & Layout */
+  --spacing-titlebar: 2.375rem;
+  --spacing-sidebar: 15.25rem;
+  --spacing-playerbar: 5.25rem;
+  --spacing-row: 3.5rem;
+
+  /* Radii */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1.125rem;
+  --radius-xl: 1.5rem;
+
+  /* Shadows & Motion */
+  --shadow-glass: 0 20px 50px rgba(0, 0, 0, 0.45);
+  --shadow-orb: 0 0 80px rgba(255, 132, 75, 0.35);
+  --ease-dore: cubic-bezier(0.22, 1, 0.36, 1);
+}

@@ -39,3 +39,8 @@ Thumbs.db
 .vscode/
 *.swp
 *~
+
+# Internal planning & architecture drafts (kept locally)
+/dore_architecture.md
+/dore_plan.md
+/docs/design_system.md

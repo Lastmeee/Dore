@@ -132,6 +132,7 @@ pub struct NetRequest {
     body: RequestBody,
     idempotency: Idempotency,
     timeout_kind: TimeoutKind,
+    defer_circuit_success: bool,
 }
 
 impl NetRequest {
@@ -148,6 +149,7 @@ impl NetRequest {
             body: RequestBody::Empty,
             idempotency: Idempotency::Auto,
             timeout_kind: TimeoutKind::Api,
+            defer_circuit_success: false,
         }
     }
 
@@ -248,6 +250,14 @@ impl NetRequest {
         self.timeout_kind = timeout_kind;
         self
     }
+
+    /// Defers circuit-breaker success recording until the caller validates the response body
+    /// (calling [`NetClient::record_provider_success`] or [`NetClient::record_provider_failure`]).
+    #[must_use]
+    pub const fn defer_circuit_success(mut self) -> Self {
+        self.defer_circuit_success = true;
+        self
+    }
 }
 
 /// Completed buffered HTTP response returned by [`NetClient::send_bytes`].
@@ -328,6 +338,22 @@ impl NetClient {
         self.guard_for(provider).circuit.snapshot()
     }
 
+    /// Resets `provider`'s circuit breaker to `Closed` so an explicit user retry probes immediately.
+    pub fn reset_circuit_breaker(&self, provider: ProviderKind) {
+        self.guard_for(provider).circuit.reset();
+    }
+
+    /// Records a provider-level success after body validation for deferred-success requests.
+    pub fn record_provider_success(&self, provider: ProviderKind) {
+        self.guard_for(provider).circuit.record_external_success();
+    }
+
+    /// Records a provider-level failure discovered after HTTP transport (e.g. `ApiChanged` when
+    /// SoundCloud's JS bundle scraping or JSON schema parsing fails despite HTTP 200).
+    pub fn record_provider_failure(&self, provider: ProviderKind, err: &ProviderError) {
+        self.guard_for(provider).circuit.record_external_failure(err);
+    }
+
     /// Executes `request`, buffering the full response body within the request deadline,
     /// retrying transient failures on idempotent requests, and translating HTTP errors into [`ProviderError`].
     pub async fn send_bytes(&self, request: NetRequest) -> Result<NetResponse, ProviderError> {
@@ -363,7 +389,11 @@ impl NetClient {
                         bytes = resp.body.len(),
                         "HTTP request succeeded"
                     );
-                    permit.record_success();
+                    if request.defer_circuit_success {
+                        permit.finish_deferred();
+                    } else {
+                        permit.record_success();
+                    }
                     return Ok(resp);
                 }
                 Err(err) => {
@@ -408,17 +438,25 @@ impl NetClient {
         let safe_url = redact_url_str(&request.url, secret.as_ref());
         let provider = request.provider;
 
-        let resp = self.send_bytes(request).await?;
-        serde_json::from_slice::<T>(&resp.body).map_err(|err| {
-            let scrubbed = scrub_sensitive_text(&err.to_string(), secret.as_ref());
-            tracing::warn!(
-                provider = %provider,
-                url = %safe_url,
-                error = %scrubbed,
-                "failed to deserialize provider JSON payload"
-            );
-            ProviderError::ApiChanged(scrubbed)
-        })
+        let resp = self.send_bytes(request.defer_circuit_success()).await?;
+        match serde_json::from_slice::<T>(&resp.body) {
+            Ok(parsed) => {
+                self.record_provider_success(provider);
+                Ok(parsed)
+            }
+            Err(err) => {
+                let scrubbed = scrub_sensitive_text(&err.to_string(), secret.as_ref());
+                tracing::warn!(
+                    provider = %provider,
+                    url = %safe_url,
+                    error = %scrubbed,
+                    "failed to deserialize provider JSON payload"
+                );
+                let mapped = ProviderError::ApiChanged(scrubbed);
+                self.record_provider_failure(provider, &mapped);
+                Err(mapped)
+            }
+        }
     }
 
     /// Opens a streaming HTTP response (for progressive `Range` chunks or media downloads),

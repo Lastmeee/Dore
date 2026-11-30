@@ -1,1 +1,26 @@
-//! Reusable UI components (`TitleBar`, `PlayerBar`, `MyWaveHeroButton`, `TrackRow`, `SpectrumCanvas`, etc.).
+//! Reusable UI components for Dore Desktop.
+
+pub mod ambient_background;
+pub mod fullscreen_player;
+pub mod health_banner;
+pub mod icons;
+pub mod modals;
+pub mod my_wave_hero;
+pub mod player_bar;
+pub mod queue_drawer;
+pub mod sidebar;
+pub mod spectrum_canvas;
+pub mod title_bar;
+pub mod track_row;
+
+pub use ambient_background::AmbientBackground;
+pub use fullscreen_player::FullscreenPlayer;
+pub use health_banner::HealthBanner;
+pub use modals::{AddToPlaylistModal, CreatePlaylistModal, ToastStack, render_boundary_fallback};
+pub use my_wave_hero::MyWaveHeroButton;
+pub use player_bar::{IsolatedSeekBar, PlayerBar};
+pub use queue_drawer::QueueDrawer;
+pub use sidebar::Sidebar;
+pub use spectrum_canvas::{SpectrumCanvas, SpectrumSize, SpectrumTelemetryDriver};
+pub use title_bar::TitleBar;
+pub use track_row::{SharedTrackQueue, TrackRow, TrackRowEditActions, VirtualizedTrackList};

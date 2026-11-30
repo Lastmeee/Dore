@@ -58,6 +58,11 @@ impl SoundCloudProvider {
         self.client_ids.cached().await
     }
 
+    /// Invalidates the cached `client_id` and resets refresh cooldown so the next request re-scrapes.
+    pub async fn invalidate_client_id(&self) {
+        self.client_ids.invalidate().await;
+    }
+
     /// Downloads and parses an HLS `.m3u8` media playlist, verifying `#EXT-X-MAP` init segments
     /// and rejecting `#EXT-X-KEY` DRM playlists.
     pub async fn fetch_hls_manifest(
@@ -108,16 +113,29 @@ impl SoundCloudProvider {
     async fn send_json_with_client_id<T, F>(
         &self,
         context: &str,
-        build_req: F,
+        mut build_req: F,
     ) -> Result<T, ProviderError>
     where
         T: DeserializeOwned,
         F: FnMut(&str) -> NetRequest,
     {
-        let resp = self.send_with_client_id(build_req).await?;
-        serde_json::from_slice::<T>(&resp.body).map_err(|err| {
-            ProviderError::ApiChanged(format!("ошибка разбора JSON SoundCloud ({context}): {err}"))
-        })
+        let resp = self
+            .send_with_client_id(|cid| build_req(cid).defer_circuit_success())
+            .await?;
+        match serde_json::from_slice::<T>(&resp.body) {
+            Ok(parsed) => {
+                self.net.record_provider_success(ProviderKind::SoundCloud);
+                Ok(parsed)
+            }
+            Err(err) => {
+                let mapped = ProviderError::ApiChanged(format!(
+                    "ошибка разбора JSON SoundCloud ({context}): {err}"
+                ));
+                self.net
+                    .record_provider_failure(ProviderKind::SoundCloud, &mapped);
+                Err(mapped)
+            }
+        }
     }
 }
 

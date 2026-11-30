@@ -19,30 +19,45 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.1"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/Lastmeee/dore"
+homepage = "https://github.com/Lastmeee/dore"
 publish = false
 
 [workspace.dependencies]
 # Internal workspace crates
 dore-audio = { path = "crates/dore-audio" }
+dore-core = { path = "crates/dore-core" }
 dore-domain = { path = "crates/dore-domain" }
 dore-net = { path = "crates/dore-net" }
+dore-platform = { path = "crates/dore-platform" }
 dore-provider-sc = { path = "crates/dore-provider-sc" }
 dore-provider-yandex = { path = "crates/dore-provider-yandex" }
 dore-search = { path = "crates/dore-search" }
+dore-storage = { path = "crates/dore-storage" }
 
 # UI framework (pinned stable 0.7 release)
 dioxus = { version = "0.7.10", features = ["desktop"] }
 
-# Audio decoding, output & lock-free ring buffer
+# Audio decoding, DSP, output & lock-free ring buffer
 cpal = "0.18"
 rtrb = "0.4"
+rubato = "5.1"
+rustfft = "6.4"
 symphonia = { version = "0.6", default-features = false, features = ["opt-simd", "all-meta", "mp3", "aac", "flac", "isomp4", "ogg", "vorbis", "pcm"] }
 symphonia-adapter-libopus = "0.3"
 
-# CLI & OS credentials
+# Persistence (bundled SQLite + FTS5 + online backup)
+rusqlite = { version = "0.43", features = ["bundled", "backup", "modern_sqlite"] }
+
+# CLI & OS platform integration
 clap = { version = "4", features = ["derive", "env"] }
+directories = "6"
 futures-util = "0.3"
 keyring = "3"
+raw-window-handle = "0.6"
+single-instance = "0.3"
+souvlaki = "0.9"
+uuid = { version = "1", features = ["v4"] }
 
 # Async, networking & streaming protocols
 bytes = "1"
@@ -77,9 +92,11 @@ serde_json = "1"
 # Observability, testing & error handling
 anyhow = "1"
 proptest = "1"
+tempfile = "3"
 thiserror = "2"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["fmt"] }
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
