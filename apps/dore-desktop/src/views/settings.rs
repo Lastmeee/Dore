@@ -23,6 +23,7 @@ pub fn SettingsView() -> Element {
     let health = ctx.health.read().clone();
 
     let mut proxy_draft = use_signal(|| settings.proxy_url.clone());
+    let mut discord_id_draft = use_signal(|| settings.discord_client_id.clone());
 
     let save_settings = move |next: AppSettings| {
         ctx.dispatch(UiCommand::UpdateSettings(next));
@@ -321,6 +322,50 @@ pub fn SettingsView() -> Element {
                                 move |_| save_settings(s.clone())
                             },
                             if settings.minimize_to_tray_on_close { "Включено" } else { "Выключено" }
+                        }
+                    }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong { "Discord Rich Presence" }
+                            span { "Показывает в профиле Discord «Слушает Dore» с текущим треком, обложкой и полоской прогресса." }
+                        }
+                        button {
+                            class: if settings.discord_rpc_enabled { "btn btn-primary btn-sm" } else { "btn btn-secondary btn-sm" },
+                            onclick: {
+                                let mut s = settings.clone();
+                                s.discord_rpc_enabled = !s.discord_rpc_enabled;
+                                move |_| save_settings(s.clone())
+                            },
+                            if settings.discord_rpc_enabled { "Включено" } else { "Выключено" }
+                        }
+                    }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong { "Discord Application ID (опционально)" }
+                            span { "Оставьте пустым для ID по умолчанию или укажите свой из Discord Developer Portal." }
+                        }
+                        div { style: "display: flex; align-items: center; gap: 8px; width: 320px;",
+                            input {
+                                class: "input-field",
+                                style: "padding: 7px 11px;",
+                                placeholder: "ID приложения Discord",
+                                value: "{discord_id_draft}",
+                                oninput: move |e| discord_id_draft.set(e.value()),
+                            }
+                            button {
+                                class: "btn btn-secondary btn-sm",
+                                onclick: {
+                                    let s = settings.clone();
+                                    move |_| {
+                                        let mut next = s.clone();
+                                        next.discord_client_id = discord_id_draft.read().trim().to_owned();
+                                        save_settings(next);
+                                    }
+                                },
+                                "Сохранить"
+                            }
                         }
                     }
 

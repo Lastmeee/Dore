@@ -437,6 +437,10 @@ pub struct AppSettings {
     pub simplified_visuals: bool,
     /// Minimize to the system tray instead of exiting when closing the window while playing.
     pub minimize_to_tray_on_close: bool,
+    /// Enable Discord Rich Presence ("Listening to Dore") integration.
+    pub discord_rpc_enabled: bool,
+    /// Optional custom Discord Application ID (empty = use built-in default ID).
+    pub discord_client_id: String,
     /// Customizable playback & volume keyboard shortcuts.
     pub hotkeys: HotkeySettings,
     /// Path to the rotating logs directory displayed in Settings.
@@ -454,6 +458,8 @@ impl Default for AppSettings {
             crossfade_ms: 0,
             simplified_visuals: false,
             minimize_to_tray_on_close: true,
+            discord_rpc_enabled: true,
+            discord_client_id: String::new(),
             hotkeys: HotkeySettings::default(),
             logs_dir: default_logs_dir(),
         }

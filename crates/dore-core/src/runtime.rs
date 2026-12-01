@@ -22,8 +22,8 @@ use dore_domain::{
 };
 use dore_net::{CircuitStateSnapshot, NetClient};
 use dore_platform::{
-    CredentialStore, MediaControlCommand, MediaPlaybackState, MediaTrackMetadata,
-    PlatformMediaControls, save_json_atomic,
+    CredentialStore, DiscordActivity, DiscordRpcHandle, MediaControlCommand, MediaPlaybackState,
+    MediaTrackMetadata, PlatformMediaControls, save_json_atomic,
 };
 use dore_search::{SearchAggregator, SearchError, SearchResponse, SearchScope};
 use dore_storage::Storage;
@@ -429,6 +429,7 @@ struct DoreCoreActor {
     storage: Storage,
     credentials: CredentialStore,
     media_controls: PlatformMediaControls,
+    discord_rpc: DiscordRpcHandle,
     proxy_rebuild: Option<ProxyRebuildFn>,
     sc_client_id_getter: Option<SoundCloudClientIdGetter>,
     sc_client_id_invalidator: Option<SoundCloudClientIdInvalidator>,
@@ -522,6 +523,10 @@ impl DoreCoreActor {
         )));
 
         let safe_mode_active = Arc::new(AtomicBool::new(config.safe_mode));
+        let discord_rpc = DiscordRpcHandle::spawn(
+            config.initial_settings.discord_rpc_enabled,
+            config.initial_settings.discord_client_id.clone(),
+        );
 
         Self {
             net: deps.providers.net,
@@ -531,6 +536,7 @@ impl DoreCoreActor {
             storage: deps.storage,
             credentials: deps.credentials,
             media_controls: deps.media_controls,
+            discord_rpc,
             proxy_rebuild: deps.proxy_rebuild,
             sc_client_id_getter: deps.sc_client_id_getter,
             sc_client_id_invalidator: deps.sc_client_id_invalidator,
@@ -700,6 +706,7 @@ impl DoreCoreActor {
             tokio::select! {
                 cmd = cmd_rx.recv() => {
                     let Some(cmd) = cmd else {
+                        self.discord_rpc.shutdown();
                         self.persist_playback_session().await;
                         break;
                     };
@@ -707,9 +714,11 @@ impl DoreCoreActor {
                 }
                 internal = internal_rx.recv() => {
                     let Some(ev) = internal else {
+                        self.discord_rpc.shutdown();
                         break;
                     };
                     if matches!(ev, CoreInternalEvent::GracefulShutdown) {
+                        self.discord_rpc.shutdown();
                         self.persist_playback_session().await;
                         break;
                     }
@@ -2235,6 +2244,9 @@ impl DoreCoreActor {
         self.audio.set_normalization(next.normalization_enabled);
         self.audio.set_crossfade_ms(next.crossfade_ms);
         self.audio.set_cache_limit_mb(next.cache_limit_mb);
+        self.discord_rpc
+            .configure(next.discord_rpc_enabled, next.discord_client_id.clone());
+        self.sync_discord_rpc();
 
         // Live proxy reconfiguration if proxy_url changed
         if next.proxy_url != prev_proxy
@@ -2445,6 +2457,36 @@ impl DoreCoreActor {
             PlaybackStatus::Idle | PlaybackStatus::Error(_) => MediaPlaybackState::Stopped,
         };
         self.media_controls.set_playback(state);
+        self.sync_discord_rpc();
+    }
+
+    fn sync_discord_rpc(&self) {
+        if self.state.playback == PlaybackStatus::Playing
+            && let Some(track) = &self.state.current_track
+        {
+            let now_secs = chrono::Utc::now().timestamp();
+            let pos_secs = i64::try_from(self.last_position_ms / 1000).unwrap_or(0);
+            let dur_ms = self.last_duration_ms.max(track.duration_ms);
+            let dur_secs = i64::try_from(dur_ms / 1000).unwrap_or(0);
+            let (start_unix_secs, end_unix_secs) = if dur_secs > 0 {
+                let start = now_secs.saturating_sub(pos_secs);
+                let remaining = dur_secs.saturating_sub(pos_secs).max(0);
+                (Some(start), Some(now_secs.saturating_add(remaining)))
+            } else {
+                (Some(now_secs), None)
+            };
+
+            self.discord_rpc.set_activity(DiscordActivity {
+                title: track.title.clone(),
+                artist: track.artists_display(),
+                album: track.album.as_ref().map(|a| a.title.clone()),
+                artwork_url: track.artwork_url.clone(),
+                start_unix_secs,
+                end_unix_secs,
+            });
+        } else {
+            self.discord_rpc.clear();
+        }
     }
 
     fn push_toast(&mut self, kind: ToastKind, message: String) {
