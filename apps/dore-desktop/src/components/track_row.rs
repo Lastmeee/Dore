@@ -304,6 +304,7 @@ pub fn VirtualizedTrackList(
     #[props(default)] edit: Option<TrackRowEditActions>,
 ) -> Element {
     let mut scroll_top = use_signal(|| 0.0_f64);
+    let mut measured_height = use_signal(|| viewport_height_px);
     let total = tracks.len();
     let shared_queue = SharedTrackQueue::from_vec(tracks);
 
@@ -325,8 +326,9 @@ pub fn VirtualizedTrackList(
         };
     }
 
-    let eff_height = if viewport_height_px > 120.0 {
-        viewport_height_px
+    let current_height = *measured_height.read();
+    let eff_height = if current_height > 120.0 {
+        current_height
     } else {
         DEFAULT_VIEWPORT_HEIGHT_PX
     };
@@ -345,7 +347,7 @@ pub fn VirtualizedTrackList(
         .collect();
 
     rsx! {
-        div { style: "display: flex; flex-direction: column; gap: 6px;",
+        div { class: "virtual-list-shell",
             div {
                 style: "display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--ink-muted); padding: 0 4px;",
                 span { class: "tabular-nums", "Всего треков: {total}" }
@@ -354,7 +356,24 @@ pub fn VirtualizedTrackList(
 
             div {
                 class: "virtual-scroll-viewport",
-                style: "height: {eff_height}px;",
+                onmounted: move |evt| {
+                    spawn(async move {
+                        if let Ok(rect) = evt.data().get_client_rect().await {
+                            let h = rect.size.height;
+                            if h > 120.0 && (h - *measured_height.peek()).abs() >= 4.0 {
+                                measured_height.set(h);
+                            }
+                        }
+                    });
+                },
+                onresize: move |evt| {
+                    if let Ok(size) = evt.data().get_border_box_size() {
+                        let h = size.height;
+                        if h > 120.0 && (h - *measured_height.peek()).abs() >= 4.0 {
+                            measured_height.set(h);
+                        }
+                    }
+                },
                 onscroll: move |evt| {
                     let y = evt.data().scroll_top();
                     if (y - *scroll_top.peek()).abs() >= 14.0 {
@@ -391,5 +410,19 @@ mod tests {
         let (mid_start, mid_end) = compute_virtual_window(1_200, 28_000.0, 520.0);
         assert!(mid_start >= 490);
         assert!(mid_end - mid_start <= 30);
+    }
+
+    #[test]
+    fn virtual_window_expands_for_fullscreen_viewports() {
+        let (start, end) = compute_virtual_window(1_200, 0.0, 1_080.0);
+        assert_eq!(start, 0);
+        assert!(
+            end >= 20,
+            "fullscreen viewport must render enough rows to fill 1080px, got {end}"
+        );
+        assert!(
+            end <= 40,
+            "fullscreen viewport must remain virtualized, got {end}"
+        );
     }
 }

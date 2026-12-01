@@ -58,8 +58,10 @@ pub fn LibraryView() -> Element {
         .cloned()
         .collect();
 
+    let is_virtualized_likes = current_tab == LibraryTab::Liked && filtered_likes.len() >= 60;
+
     rsx! {
-        div { class: "view-enter",
+        div { class: if is_virtualized_likes { "view-enter view-fill" } else { "view-enter" },
             div { class: "section-header",
                 h1 { class: "section-title", style: "font-size: 24px;", "Медиатека" }
                 div { style: "display: flex; align-items: center; gap: 8px;",

@@ -506,12 +506,21 @@ button:disabled {
 .view-scroll {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
-  padding: 24px 30px 36px;
+  padding: 24px 30px 16px;
 }
 
 .view-enter {
   animation: viewFadeIn 320ms var(--ease-dore);
+}
+
+.view-fill {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 @keyframes viewFadeIn {
@@ -1091,7 +1100,17 @@ button:disabled {
   justify-content: flex-end;
 }
 
+.virtual-list-shell {
+  flex: 1;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .virtual-scroll-viewport {
+  flex: 1;
+  min-height: 220px;
   overflow-y: auto;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
