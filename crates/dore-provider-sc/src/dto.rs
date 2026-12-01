@@ -314,14 +314,14 @@ pub(crate) fn evaluate_sc_availability(
     }
 }
 
-/// Selects the optimal SoundCloud transcoding according to architecture section 10.4:
+/// Returns all supported SoundCloud transcodings ranked by architecture section 10.4 priority:
 /// `HLS AAC -> HLS MP3 -> progressive MP3 -> HLS Opus`, rejecting DRM and 30s previews.
-pub(crate) fn select_best_transcoding(
+pub(crate) fn rank_supported_transcodings(
     policy: Option<&str>,
     streamable: Option<bool>,
     transcodings: &[ScTranscodingDto],
     quality_pref: QualityPreference,
-) -> Result<SelectedTranscoding, UnavailableReason> {
+) -> Result<Vec<SelectedTranscoding>, UnavailableReason> {
     if let TrackAvailability::Unavailable(reason) =
         evaluate_sc_availability(policy, streamable, transcodings)
     {
@@ -349,26 +349,42 @@ pub(crate) fn select_best_transcoding(
         })
         .collect();
 
-    let best_tier = candidates
-        .iter()
-        .map(|c| c.tier)
-        .min()
-        .ok_or(UnavailableReason::Removed)?;
+    if candidates.is_empty() {
+        return Err(UnavailableReason::Removed);
+    }
 
-    candidates.retain(|c| c.tier == best_tier);
+    candidates.sort_by(|a, b| {
+        a.tier.cmp(&b.tier).then_with(|| match quality_pref {
+            QualityPreference::Economy => {
+                let a_br = a.bitrate_kbps.unwrap_or(128);
+                let b_br = b.bitrate_kbps.unwrap_or(128);
+                let a_over = a_br > 160;
+                let b_over = b_br > 160;
+                a_over.cmp(&b_over).then_with(|| a_br.cmp(&b_br))
+            }
+            QualityPreference::Lossless | QualityPreference::High => b
+                .bitrate_kbps
+                .unwrap_or(0)
+                .cmp(&a.bitrate_kbps.unwrap_or(0)),
+        })
+    });
 
-    let chosen = match quality_pref {
-        QualityPreference::Economy => candidates
-            .iter()
-            .filter(|c| c.bitrate_kbps.unwrap_or(128) <= 160)
-            .min_by_key(|c| c.bitrate_kbps.unwrap_or(128))
-            .or_else(|| candidates.first()),
-        QualityPreference::Lossless | QualityPreference::High => candidates
-            .iter()
-            .max_by_key(|c| c.bitrate_kbps.unwrap_or(0)),
-    };
+    Ok(candidates)
+}
 
-    chosen.cloned().ok_or(UnavailableReason::Removed)
+/// Selects the optimal SoundCloud transcoding according to architecture section 10.4:
+/// `HLS AAC -> HLS MP3 -> progressive MP3 -> HLS Opus`, rejecting DRM and 30s previews.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn select_best_transcoding(
+    policy: Option<&str>,
+    streamable: Option<bool>,
+    transcodings: &[ScTranscodingDto],
+    quality_pref: QualityPreference,
+) -> Result<SelectedTranscoding, UnavailableReason> {
+    rank_supported_transcodings(policy, streamable, transcodings, quality_pref)?
+        .into_iter()
+        .next()
+        .ok_or(UnavailableReason::Removed)
 }
 
 impl ScTrackDto {

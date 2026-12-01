@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 
 use crate::client_id::ClientIdManager;
 use crate::config::SoundCloudProviderConfig;
-use crate::dto::{ScSearchResponseDto, ScStreamUrlDto, ScTrackDto, select_best_transcoding};
+use crate::dto::{ScSearchResponseDto, ScStreamUrlDto, ScTrackDto, rank_supported_transcodings};
 use crate::hls::{ParsedHlsManifest, parse_hls_media_playlist};
 
 /// SoundCloud catalog & stream provider (no user login; local-first library in Dore).
@@ -229,7 +229,7 @@ impl MusicProvider for SoundCloudProvider {
 
         let transcodings = track_dto.media.map(|m| m.transcodings).unwrap_or_default();
 
-        let selected = select_best_transcoding(
+        let candidates = rank_supported_transcodings(
             track_dto.policy.as_deref(),
             track_dto.streamable,
             &transcodings,
@@ -237,42 +237,77 @@ impl MusicProvider for SoundCloudProvider {
         )
         .map_err(ProviderError::Unavailable)?;
 
-        let stream_dto: ScStreamUrlDto = self
-            .send_json_with_client_id("transcoding/url", |cid| {
-                NetRequest::get(ProviderKind::SoundCloud, &selected.api_url)
-                    .query([("client_id", cid)])
-            })
-            .await?;
+        let mut last_err: Option<ProviderError> = None;
+        for selected in candidates {
+            let stream_res: Result<ScStreamUrlDto, ProviderError> = self
+                .send_json_with_client_id("transcoding/url", |cid| {
+                    NetRequest::get(ProviderKind::SoundCloud, &selected.api_url)
+                        .query([("client_id", cid)])
+                })
+                .await;
 
-        let resolved_url = stream_dto
-            .url
-            .filter(|u| !u.trim().is_empty())
-            .ok_or_else(|| {
-                ProviderError::ApiChanged("пустой URL потока в ответе SoundCloud".to_owned())
-            })?;
+            match stream_res {
+                Ok(stream_dto) => {
+                    if let Some(resolved_url) = stream_dto.url.filter(|u| !u.trim().is_empty()) {
+                        let expires_at =
+                            Utc::now().checked_add_signed(chrono::Duration::minutes(10));
 
-        let expires_at = Utc::now().checked_add_signed(chrono::Duration::minutes(10));
+                        let source = if selected.is_hls {
+                            StreamSource::Hls {
+                                manifest_url: resolved_url,
+                                container: selected.container,
+                            }
+                        } else {
+                            StreamSource::Progressive {
+                                url: resolved_url,
+                                encryption: None,
+                                container: selected.container,
+                                content_length: None,
+                            }
+                        };
 
-        let source = if selected.is_hls {
-            StreamSource::Hls {
-                manifest_url: resolved_url,
-                container: selected.container,
+                        return Ok(ResolvedStream {
+                            source,
+                            codec: selected.codec,
+                            bitrate_kbps: selected.bitrate_kbps,
+                            expires_at,
+                            loudness: None,
+                        });
+                    }
+
+                    tracing::debug!(
+                        track_id = trimmed_id,
+                        tier = ?selected.tier,
+                        "SoundCloud transcoding returned empty stream URL; trying next candidate"
+                    );
+                    last_err = Some(ProviderError::ApiChanged(
+                        "пустой URL потока в ответе SoundCloud".to_owned(),
+                    ));
+                }
+                Err(
+                    err @ (ProviderError::Unauthorized
+                    | ProviderError::CircuitOpen
+                    | ProviderError::RateLimited { .. }),
+                ) => return Err(err),
+                Err(
+                    err @ (ProviderError::NotFound
+                    | ProviderError::StreamExpired
+                    | ProviderError::ApiChanged(_)),
+                ) => {
+                    tracing::debug!(
+                        track_id = trimmed_id,
+                        tier = ?selected.tier,
+                        error = %err,
+                        "SoundCloud transcoding resolution failed; trying next candidate"
+                    );
+                    last_err = Some(err);
+                }
+                Err(err) => return Err(err),
             }
-        } else {
-            StreamSource::Progressive {
-                url: resolved_url,
-                encryption: None,
-                container: selected.container,
-                content_length: None,
-            }
-        };
+        }
 
-        Ok(ResolvedStream {
-            source,
-            codec: selected.codec,
-            bitrate_kbps: selected.bitrate_kbps,
-            expires_at,
-            loudness: None,
-        })
+        Err(last_err.unwrap_or(ProviderError::Unavailable(
+            dore_domain::UnavailableReason::Removed,
+        )))
     }
 }

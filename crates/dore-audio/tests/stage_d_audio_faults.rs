@@ -50,25 +50,25 @@ fn build_multi_chunk_mp3() -> Vec<u8> {
 
     // Skip the leading LAME `Info` / `Xing` metadata frame so Symphonia computes true duration
     // across all repeated frames instead of clamping to the single-clip header frame count.
-    let without_info = if raw.len() > 200
-        && (raw[..200].windows(4).any(|w| w == b"Info" || w == b"Xing"))
-    {
-        raw.windows(3)
-            .enumerate()
-            .skip(100)
-            .find(|(_, w)| w[0] == 0xFF && w[1] == 0xFB && w[2] == raw[2])
-            .map_or(raw, |(idx, _)| &raw[idx..])
-    } else {
-        raw
-    };
+    let without_info =
+        if raw.len() > 200 && (raw[..200].windows(4).any(|w| w == b"Info" || w == b"Xing")) {
+            raw.windows(3)
+                .enumerate()
+                .skip(100)
+                .find(|(_, w)| w[0] == 0xFF && w[1] == 0xFB && w[2] == raw[2])
+                .map_or(raw, |(idx, _)| &raw[idx..])
+        } else {
+            raw
+        };
 
     // Strip any trailing ID3v1 tag (`TAG` 128 bytes) before repeating frames
-    let frames =
-        if without_info.len() > 128 && &without_info[without_info.len() - 128..without_info.len() - 125] == b"TAG" {
-            &without_info[..without_info.len() - 128]
-        } else {
-            without_info
-        };
+    let frames = if without_info.len() > 128
+        && &without_info[without_info.len() - 128..without_info.len() - 125] == b"TAG"
+    {
+        &without_info[..without_info.len() - 128]
+    } else {
+        without_info
+    };
 
     // Span 3 full 256 KiB chunks (0, 1, 2) so MP3 probe (chunk 0 + tail chunk 2) leaves middle
     // chunk 1 uncached for realistic mid-track outage & post-pause 403/key-rotation tests!
@@ -247,7 +247,10 @@ async fn progressive_encraw_survives_mid_track_internet_outage_and_recovers() {
             loaded_dur_ms = duration_ms;
         }
     }
-    assert!(loaded_dur_ms > 10_000, "3-chunk MP3 should report >10s duration, got {loaded_dur_ms}ms");
+    assert!(
+        loaded_dur_ms > 10_000,
+        "3-chunk MP3 should report >10s duration, got {loaded_dur_ms}ms"
+    );
 
     // Wait until chunk 1 has failed at least twice while offline
     let wait_offline = tokio::time::Instant::now() + Duration::from_secs(6);
@@ -772,5 +775,110 @@ async fn output_device_swap_preserves_playback_position_and_finishes_cleanly() {
     }
 
     assert!(saw_device_changed, "expected OutputDeviceChanged event");
-    assert!(finished, "track should play seamlessly to EOF after device swap");
+    assert!(
+        finished,
+        "track should play seamlessly to EOF after device swap"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hls_manifest_retries_transient_failure_without_opening_circuit_breaker() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let manifest_hits = Arc::new(AtomicUsize::new(0));
+    let hits_ref = Arc::clone(&manifest_hits);
+
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let hits = Arc::clone(&hits_ref);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                let req = String::from_utf8_lossy(&buf);
+                let req_line = req.lines().next().unwrap_or_default();
+
+                if req_line.starts_with("GET /playlist.m3u8") {
+                    let hit = hits.fetch_add(1, Ordering::SeqCst);
+                    if hit == 0 {
+                        let resp = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 7\r\nConnection: close\r\n\r\nbad cdn";
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else {
+                        let m3u8 = format!(
+                            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nhttp://{addr}/seg0.mp3\n#EXT-X-ENDLIST\n"
+                        );
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{m3u8}",
+                            m3u8.len()
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    }
+                } else if req_line.starts_with("GET /seg0.mp3") {
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        FIXTURE_MP3.len()
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    let _ = socket.write_all(FIXTURE_MP3).await;
+                } else {
+                    let _ = socket
+                        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .await;
+                }
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+
+    let mut net_cfg = NetClientConfig {
+        retry: RetryConfig {
+            max_retries: 0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    net_cfg.circuit_breaker.failure_threshold = 1;
+    let net = NetClient::new(net_cfg).unwrap();
+
+    let store = dore_audio::ChunkStore::new(dore_audio::ChunkStoreConfig {
+        ram_limit_bytes: 2 * 1024 * 1024,
+        disk_limit_bytes: 0,
+        disk_dir: None,
+    });
+
+    let track_uri = TrackUri::soundcloud("hls-retry-test").unwrap();
+    let resolved = ResolvedStream {
+        source: StreamSource::Hls {
+            manifest_url: format!("http://{addr}/playlist.m3u8"),
+            container: ContainerHint::Mp3,
+        },
+        codec: AudioCodec::Mp3,
+        bitrate_kbps: Some(128),
+        expires_at: None,
+        loudness: None,
+    };
+
+    let rt = tokio::runtime::Handle::current();
+    let net_for_open = net.clone();
+    let stream = tokio::task::spawn_blocking(move || {
+        dore_audio::HlsAudioStream::open(
+            net_for_open,
+            rt,
+            store,
+            track_uri,
+            resolved,
+            Arc::new(dore_audio::NoopReResolver),
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(manifest_hits.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        net.circuit_state(dore_domain::ProviderKind::SoundCloud),
+        dore_net::CircuitStateSnapshot::Closed {
+            consecutive_failures: 0
+        }
+    );
+    drop(stream);
 }
