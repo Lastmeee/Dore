@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.dore.desktop</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>Dore</name>
+  <summary>Desktop music player for Yandex Music and SoundCloud</summary>
+  <description>
+    <p>
+      Dore combines Yandex Music (My Wave, likes, cloud playlists, FLAC Lossless)
+      and SoundCloud into unified search, hybrid playlists, and gapless playback.
+    </p>
+  </description>
+  <launchable type="desktop-id">app.dore.desktop.desktop</launchable>
+  <url type="homepage">https://github.com/Lastmeee/Dore</url>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Player</category>
+    <category>Music</category>
+  </categories>
+</component>

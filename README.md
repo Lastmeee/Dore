@@ -56,7 +56,7 @@
 
 ### Требования
 - **Rust** (`1.100.1+`, toolchain описан в [rust-toolchain.toml](rust-toolchain.toml))
-- **Windows SDK / MSVC Build Tools** (для сборки на Windows)
+- **Windows SDK / MSVC Build Tools** (для сборки на Windows) или системные пакеты Linux (см. [docs/linux.md](docs/linux.md))
 - **Dioxus CLI** (`dx`) — для dev-режима и сборки установщиков:
   ```powershell
   cargo install dioxus-cli

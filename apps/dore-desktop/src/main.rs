@@ -593,6 +593,15 @@ fn App() -> Element {
         }
     });
 
+    let tray_menu_tx = tray_rx_slot.1.clone();
+    dioxus::desktop::use_muda_event_handler(move |event| {
+        if let Some(action) = tray::map_tray_menu_id(event.id.as_ref())
+            && let Some(tx) = &tray_menu_tx
+        {
+            let _ = tx.send(action);
+        }
+    });
+
     use_future({
         let core = Arc::clone(&core_handle);
         let tx_opt = tray_rx_slot.1.clone();
@@ -715,6 +724,15 @@ fn App() -> Element {
                                 last_mini_shown_at = Some(std::time::Instant::now());
                                 mini_window = Some(created);
                             }
+                        }
+                        tray::TrayAction::PlayPause => {
+                            let _ = core.send(UiCommand::TogglePlayPause);
+                        }
+                        tray::TrayAction::NextTrack => {
+                            let _ = core.send(UiCommand::NextTrack);
+                        }
+                        tray::TrayAction::PrevTrack => {
+                            let _ = core.send(UiCommand::PreviousTrack);
                         }
                         tray::TrayAction::Quit => {
                             if let Some(mini) = mini_window.take() {
