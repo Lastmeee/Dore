@@ -25,8 +25,8 @@ use tokio::task::JoinHandle;
 use crate::contract::{
     ActivePlaylistState, AppSettings, AppState, AuthStatus, CoreCommandError, CoreHandle,
     FaultSimulation, LibraryState, LoadStatus, PlaybackProgress, PlaybackStatus, ProviderHealth,
-    QueueMode, RepeatMode, SPECTRUM_BAND_COUNT, ServiceHealth, SpectrumBins, SubsystemHealth,
-    ToastKind, ToastMessage, UiCommand, WaveState,
+    QueueMode, RepeatMode, SPECTRUM_BAND_COUNT, ServerReachability, ServerStatusSnapshot,
+    ServiceHealth, SpectrumBins, SubsystemHealth, ToastKind, ToastMessage, UiCommand, WaveState,
 };
 
 const COMMAND_CHANNEL_CAPACITY: usize = 128;
@@ -116,6 +116,18 @@ impl MockCore {
                 ProviderHealth::AuthRequired
             },
             soundcloud: ProviderHealth::Healthy,
+            yandex_server: ServerStatusSnapshot {
+                status: ServerReachability::Online,
+                latency_ms: Some(38),
+                error: None,
+                checked_at_secs: Some(Utc::now().timestamp()),
+            },
+            soundcloud_server: ServerStatusSnapshot {
+                status: ServerReachability::Online,
+                latency_ms: Some(94),
+                error: None,
+                checked_at_secs: Some(Utc::now().timestamp()),
+            },
             audio_engine: SubsystemHealth::Simulated,
             offline: false,
             safe_mode: false,
@@ -611,6 +623,10 @@ impl MockCoreActor {
                 self.health.safe_mode = false;
                 self.publish_health();
             }
+            UiCommand::CheckServerHealth => {
+                self.recompute_health();
+                self.publish_health();
+            }
             UiCommand::SetFaultSimulation(sim) => self.cmd_set_fault_simulation(sim),
         }
     }
@@ -664,7 +680,11 @@ impl MockCoreActor {
 
     fn start_playing_track(&mut self, track: UnifiedTrack) {
         let duration_ms = track.duration_ms.max(15_000);
-        self.app.active_codec_label = Some(codec_label_for_track(&track, &self.app.settings, &self.app.auth));
+        self.app.active_codec_label = Some(codec_label_for_track(
+            &track,
+            &self.app.settings,
+            &self.app.auth,
+        ));
         self.app.current_track = Some(track.clone());
         self.app.playback = PlaybackStatus::Playing;
         self.record_recent_track(track.clone());
@@ -694,7 +714,10 @@ impl MockCoreActor {
     }
 
     fn record_recent_track(&mut self, track: UnifiedTrack) {
-        self.app.library.recent_tracks.retain(|t| t.uri != track.uri);
+        self.app
+            .library
+            .recent_tracks
+            .retain(|t| t.uri != track.uri);
         self.app.library.recent_tracks.insert(0, track);
         if self.app.library.recent_tracks.len() > 24 {
             self.app.library.recent_tracks.truncate(24);
@@ -811,7 +834,8 @@ impl MockCoreActor {
         }
 
         if self.app.fault_simulation == FaultSimulation::YandexDegraded {
-            self.wave.status = LoadStatus::Error("Сервис «Моя волна» временно недоступен".to_owned());
+            self.wave.status =
+                LoadStatus::Error("Сервис «Моя волна» временно недоступен".to_owned());
             self.publish_wave();
             return;
         }
@@ -1047,9 +1071,10 @@ impl MockCoreActor {
                 (FaultSimulation::SoundCloudDegraded, SearchScope::All) => {
                     SearchScope::Only(ProviderKind::Yandex)
                 }
-                (FaultSimulation::YandexDegraded | FaultSimulation::YandexAuthRequired, SearchScope::All) => {
-                    SearchScope::Only(ProviderKind::SoundCloud)
-                }
+                (
+                    FaultSimulation::YandexDegraded | FaultSimulation::YandexAuthRequired,
+                    SearchScope::All,
+                ) => SearchScope::Only(ProviderKind::SoundCloud),
                 _ => scope,
             };
 
@@ -1071,7 +1096,10 @@ impl MockCoreActor {
         }
 
         let Some(auth) = self.providers.yandex_auth.clone() else {
-            self.push_toast(ToastKind::Error, "Провайдер авторизации Яндекса не подключён");
+            self.push_toast(
+                ToastKind::Error,
+                "Провайдер авторизации Яндекса не подключён",
+            );
             self.publish_app();
             return;
         };
@@ -1184,11 +1212,8 @@ impl MockCoreActor {
                     LikedSyncSnapshot::Unchanged { .. } => Ok(Vec::new()),
                     LikedSyncSnapshot::Updated { entries, .. } => {
                         let mut hydrated = Vec::new();
-                        let ids: Vec<String> = entries
-                            .into_iter()
-                            .take(150)
-                            .map(|e| e.native_id)
-                            .collect();
+                        let ids: Vec<String> =
+                            entries.into_iter().take(150).map(|e| e.native_id).collect();
                         for chunk in ids.chunks(50) {
                             let batch = music.get_tracks(chunk).await?;
                             hydrated.extend(batch);
@@ -1242,7 +1267,10 @@ impl MockCoreActor {
 
         self.rebuild_liked_tracks_list();
 
-        if now_liked && self.wave.active && !self.wave.demo_mode && track.provider() == ProviderKind::Yandex
+        if now_liked
+            && self.wave.active
+            && !self.wave.demo_mode
+            && track.provider() == ProviderKind::Yandex
         {
             let batch_id = self
                 .wave_track_batches
@@ -1261,7 +1289,8 @@ impl MockCoreActor {
             && self.app.fault_simulation == FaultSimulation::None
             && let Some(lib) = self.providers.yandex_library.clone()
         {
-            self.app.library.sync_pending_count = self.app.library.sync_pending_count.saturating_add(1);
+            self.app.library.sync_pending_count =
+                self.app.library.sync_pending_count.saturating_add(1);
             let uri = track.uri.clone();
             let native_id = track.native_id().to_owned();
             let tx = self.internal_tx.clone();
@@ -1783,6 +1812,26 @@ impl MockCoreActor {
     }
 
     fn recompute_health(&mut self) {
+        let now = Some(Utc::now().timestamp());
+        let ym_ok = ServerStatusSnapshot {
+            status: ServerReachability::Online,
+            latency_ms: Some(38),
+            error: None,
+            checked_at_secs: now,
+        };
+        let sc_ok = ServerStatusSnapshot {
+            status: ServerReachability::Online,
+            latency_ms: Some(94),
+            error: None,
+            checked_at_secs: now,
+        };
+        let offline_snap = ServerStatusSnapshot {
+            status: ServerReachability::Unreachable,
+            latency_ms: None,
+            error: Some("нет подключения к сети".to_owned()),
+            checked_at_secs: now,
+        };
+
         match self.app.fault_simulation {
             FaultSimulation::None => {
                 self.health.offline = false;
@@ -1792,16 +1841,22 @@ impl MockCoreActor {
                     ProviderHealth::AuthRequired
                 };
                 self.health.soundcloud = ProviderHealth::Healthy;
+                self.health.yandex_server = ym_ok;
+                self.health.soundcloud_server = sc_ok;
             }
             FaultSimulation::Offline => {
                 self.health.offline = true;
                 self.health.yandex = ProviderHealth::Offline;
                 self.health.soundcloud = ProviderHealth::Offline;
+                self.health.yandex_server = offline_snap.clone();
+                self.health.soundcloud_server = offline_snap;
             }
             FaultSimulation::YandexAuthRequired => {
                 self.health.offline = false;
                 self.health.yandex = ProviderHealth::AuthRequired;
                 self.health.soundcloud = ProviderHealth::Healthy;
+                self.health.yandex_server = ym_ok;
+                self.health.soundcloud_server = sc_ok;
             }
             FaultSimulation::SoundCloudDegraded => {
                 self.health.offline = false;
@@ -1810,14 +1865,29 @@ impl MockCoreActor {
                 } else {
                     ProviderHealth::AuthRequired
                 };
-                self.health.soundcloud =
-                    ProviderHealth::Degraded("SoundCloud временно недоступен (circuit open)".to_owned());
+                self.health.soundcloud = ProviderHealth::Degraded(
+                    "SoundCloud временно недоступен (circuit open)".to_owned(),
+                );
+                self.health.yandex_server = ym_ok;
+                self.health.soundcloud_server = ServerStatusSnapshot {
+                    status: ServerReachability::Unreachable,
+                    latency_ms: None,
+                    error: Some("таймаут / circuit open".to_owned()),
+                    checked_at_secs: now,
+                };
             }
             FaultSimulation::YandexDegraded => {
                 self.health.offline = false;
                 self.health.yandex =
                     ProviderHealth::Degraded("Яндекс Музыка временно не отвечает (503)".to_owned());
                 self.health.soundcloud = ProviderHealth::Healthy;
+                self.health.yandex_server = ServerStatusSnapshot {
+                    status: ServerReachability::Unreachable,
+                    latency_ms: None,
+                    error: Some("HTTP 503".to_owned()),
+                    checked_at_secs: now,
+                };
+                self.health.soundcloud_server = sc_ok;
             }
         }
     }
@@ -1832,7 +1902,10 @@ impl MockCoreActor {
                     Ok(resp) => {
                         for rep in &resp.providers {
                             match (&rep.provider, &rep.status) {
-                                (ProviderKind::Yandex, ProviderSearchStatus::Degraded(ProviderError::Unauthorized)) => {
+                                (
+                                    ProviderKind::Yandex,
+                                    ProviderSearchStatus::Degraded(ProviderError::Unauthorized),
+                                ) => {
                                     self.health.yandex = ProviderHealth::AuthRequired;
                                 }
                                 (ProviderKind::Yandex, ProviderSearchStatus::Degraded(err)) => {
@@ -1892,10 +1965,7 @@ impl MockCoreActor {
                     }
                     self.recompute_health();
                     if token_to_save.is_some() {
-                        self.push_toast(
-                            ToastKind::Success,
-                            format!("Вы вошли как {login_label}"),
-                        );
+                        self.push_toast(ToastKind::Success, format!("Вы вошли как {login_label}"));
                     }
                     self.publish_health();
                     self.publish_app();
@@ -1904,10 +1974,7 @@ impl MockCoreActor {
                 Err(ProviderError::Unauthorized) => {
                     let prev = self.app.auth.account().cloned();
                     self.app.auth = if token_to_save.is_some() {
-                        self.push_toast(
-                            ToastKind::Error,
-                            "Недействительный токен Яндекс Музыки",
-                        );
+                        self.push_toast(ToastKind::Error, "Недействительный токен Яндекс Музыки");
                         AuthStatus::SignedOut
                     } else if prev.is_some() {
                         AuthStatus::Expired { previous: prev }
@@ -2096,7 +2163,11 @@ impl MockCoreActor {
                         ToastKind::Error,
                         format!(
                             "Не удалось синхронизировать {} ({uri}): {err}",
-                            if liked { "лайк" } else { "снятие лайка" }
+                            if liked {
+                                "лайк"
+                            } else {
+                                "снятие лайка"
+                            }
                         ),
                     );
                 }
@@ -2129,7 +2200,8 @@ impl MockCoreActor {
     }
 
     fn rebuild_liked_tracks_list(&mut self) {
-        let mut combined = Vec::with_capacity(self.local_sc_likes.len() + self.cloud_ym_likes.len());
+        let mut combined =
+            Vec::with_capacity(self.local_sc_likes.len() + self.cloud_ym_likes.len());
         let mut seen = HashSet::new();
         for t in self.cloud_ym_likes.iter().chain(self.local_sc_likes.iter()) {
             if seen.insert(t.uri.clone()) {
@@ -2271,7 +2343,9 @@ fn apply_search_fault_overlay(
     requested_scope: SearchScope,
 ) {
     match sim {
-        FaultSimulation::SoundCloudDegraded if requested_scope.includes(ProviderKind::SoundCloud) => {
+        FaultSimulation::SoundCloudDegraded
+            if requested_scope.includes(ProviderKind::SoundCloud) =>
+        {
             resp.hits
                 .retain(|h| h.track.provider() != ProviderKind::SoundCloud);
             upsert_provider_report(
@@ -2520,7 +2594,8 @@ fn build_seed_hybrid_playlists() -> Vec<Playlist> {
                 remote_revision: None,
                 title: "Ночной Драйв · Hybrid".to_owned(),
                 description: Some(
-                    "Смешанный плейлист Dore: треки из Яндекс Музыки и SoundCloud вместе".to_owned(),
+                    "Смешанный плейлист Dore: треки из Яндекс Музыки и SoundCloud вместе"
+                        .to_owned(),
                 ),
                 cover_url: None,
                 track_count: items_drive.len(),
@@ -2535,7 +2610,9 @@ fn build_seed_hybrid_playlists() -> Vec<Playlist> {
                 remote_kind: None,
                 remote_revision: None,
                 title: "Фокус и Код".to_owned(),
-                description: Some("Электроника, эмбиент и лайв-сеты для глубокой работы".to_owned()),
+                description: Some(
+                    "Электроника, эмбиент и лайв-сеты для глубокой работы".to_owned(),
+                ),
                 cover_url: None,
                 track_count: items_focus.len(),
                 updated_at: now,

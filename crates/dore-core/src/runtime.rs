@@ -35,10 +35,12 @@ use uuid::Uuid;
 use crate::contract::{
     ActivePlaylistState, AppSettings, AppState, AuthStatus, CoreCommandError, CoreHandle,
     LibraryState, LoadStatus, PlaybackProgress, PlaybackStatus, ProviderHealth,
-    SPECTRUM_BAND_COUNT, ServiceHealth, SpectrumBins, SubsystemHealth, ToastKind, ToastMessage,
-    UiCommand, WaveState,
+    SPECTRUM_BAND_COUNT, ServerReachability, ServerStatusSnapshot, ServiceHealth, SpectrumBins,
+    SubsystemHealth, ToastKind, ToastMessage, UiCommand, WaveState,
 };
-use crate::queue::{FailureDecision, PersistedPlaybackSession, QueueManager, SAVED_SESSION_STATE_KEY};
+use crate::queue::{
+    FailureDecision, PersistedPlaybackSession, QueueManager, SAVED_SESSION_STATE_KEY,
+};
 use crate::resolver::{StreamResolver, format_codec_label};
 use crate::supervisor::{ServiceStatusEvent, Supervisor};
 use crate::sync::{CLOUD_SYNC_INTERVAL, LibrarySyncEngine, SyncEvent};
@@ -48,6 +50,11 @@ use crate::wave::{
 };
 
 const COMMAND_CHANNEL_CAPACITY: usize = 256;
+const SERVER_PROBE_INTERVAL: Duration = Duration::from_secs(60);
+const SERVER_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const HIGH_LATENCY_THRESHOLD_MS: u64 = 500;
+const YANDEX_PROBE_URL: &str = "https://api.music.yandex.net/account/status";
+const SOUNDCLOUD_PROBE_URL: &str = "https://api-v2.soundcloud.com/";
 
 /// Bundle of provider trait objects rebuilt when network settings (e.g. proxy URL) change.
 pub struct ProviderBundle {
@@ -80,9 +87,8 @@ pub type SoundCloudClientIdGetter = Arc<
 >;
 
 /// Optional callback invalidating the cached SoundCloud `client_id` & cooldown on manual Retry.
-pub type SoundCloudClientIdInvalidator = Arc<
-    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync,
->;
+pub type SoundCloudClientIdInvalidator =
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync>;
 
 /// Optional callback invoked when the user acknowledges/dismisses a previous-run crash report.
 pub type CrashAckFn = Arc<dyn Fn(Option<PathBuf>) + Send + Sync>;
@@ -220,6 +226,8 @@ impl DoreCore {
                 ProviderHealth::AuthRequired
             },
             soundcloud: ProviderHealth::Healthy,
+            yandex_server: ServerStatusSnapshot::default(),
+            soundcloud_server: ServerStatusSnapshot::default(),
             audio_engine: SubsystemHealth::Ready,
             offline: false,
             safe_mode: config.safe_mode,
@@ -324,9 +332,7 @@ impl DoreCore {
 
     /// Forces an audio output device reopen at the current playback position (diagnostics & tests).
     pub fn trigger_audio_device_reopen(&self) {
-        let _ = self
-            .internal_tx
-            .send(CoreInternalEvent::ReopenAudioDevice);
+        let _ = self.internal_tx.send(CoreInternalEvent::ReopenAudioDevice);
     }
 
     /// Gracefully shuts down supervised services and saves playback state.
@@ -404,6 +410,11 @@ enum CoreInternalEvent {
     SyncEvents(Vec<SyncEvent>),
     TelemetryTick(PlaybackTelemetry),
     HealthTick,
+    ServerProbeTick,
+    ServerProbeFinished {
+        provider: ProviderKind,
+        snapshot: ServerStatusSnapshot,
+    },
     PersistSessionTick,
     ServiceStatus(ServiceStatusEvent),
     FeedbackUnauthorized,
@@ -639,8 +650,10 @@ impl DoreCoreActor {
                 async move {
                     let mut health_tick = tokio::time::interval(Duration::from_secs(2));
                     let mut persist_tick = tokio::time::interval(Duration::from_secs(15));
+                    let mut probe_tick = tokio::time::interval(SERVER_PROBE_INTERVAL);
                     health_tick.tick().await;
                     persist_tick.tick().await;
+                    probe_tick.tick().await;
                     loop {
                         tokio::select! {
                             () = cancel.cancelled() => break,
@@ -649,6 +662,9 @@ impl DoreCoreActor {
                             }
                             _ = persist_tick.tick() => {
                                 let _ = tx.send(CoreInternalEvent::PersistSessionTick);
+                            }
+                            _ = probe_tick.tick() => {
+                                let _ = tx.send(CoreInternalEvent::ServerProbeTick);
                             }
                         }
                     }
@@ -674,6 +690,9 @@ impl DoreCoreActor {
         if self.config.has_initial_token {
             self.spawn_validate_session(None);
         }
+
+        // Probe Yandex & SoundCloud server reachability and RTT latency on startup
+        self.spawn_server_health_probes();
 
         self.publish_all();
 
@@ -800,10 +819,7 @@ impl DoreCoreActor {
                 self.queue.add_next(track.clone());
                 self.state.queue = self.queue.snapshot();
                 self.audio.clear_prepared_next();
-                self.push_toast(
-                    ToastKind::Info,
-                    format!("Далее в очереди: {}", track.title),
-                );
+                self.push_toast(ToastKind::Info, format!("Далее в очереди: {}", track.title));
                 self.publish_app();
             }
             UiCommand::AddToQueueEnd(track) => {
@@ -884,10 +900,7 @@ impl DoreCoreActor {
                         self.wave.last_feedback = Some(desc);
                         self.publish_wave();
                     }
-                    self.push_toast(
-                        ToastKind::Info,
-                        format!("Скрыто из волны: {}", cur.title),
-                    );
+                    self.push_toast(ToastKind::Info, format!("Скрыто из волны: {}", cur.title));
                     self.skip_to_next_track(true).await;
                 }
             }
@@ -952,7 +965,10 @@ impl DoreCoreActor {
                 self.state.auth = AuthStatus::SignedOut;
                 self.health.yandex = ProviderHealth::AuthRequired;
                 self.reload_library_from_storage().await;
-                self.push_toast(ToastKind::Info, "Вы вышли из аккаунта Яндекс Музыки".to_owned());
+                self.push_toast(
+                    ToastKind::Info,
+                    "Вы вышли из аккаунта Яндекс Музыки".to_owned(),
+                );
                 self.publish_all();
             }
 
@@ -966,7 +982,8 @@ impl DoreCoreActor {
             UiCommand::ToggleLike(track) => {
                 match self.storage.toggle_like_optimistic(track.clone()).await {
                     Ok(now_liked) => {
-                        if now_liked && self.wave.active && track.provider() == ProviderKind::Yandex {
+                        if now_liked && self.wave.active && track.provider() == ProviderKind::Yandex
+                        {
                             let fb = {
                                 let mut guard = self.wave_ctrl.lock().await;
                                 guard.notify_like(track.native_id())
@@ -985,7 +1002,10 @@ impl DoreCoreActor {
                         }
                     }
                     Err(err) => {
-                        self.push_toast(ToastKind::Error, format!("Ошибка сохранения лайка: {err}"));
+                        self.push_toast(
+                            ToastKind::Error,
+                            format!("Ошибка сохранения лайка: {err}"),
+                        );
                         self.publish_app();
                     }
                 }
@@ -1029,13 +1049,20 @@ impl DoreCoreActor {
                         self.publish_app();
                     }
                     Err(err) => {
-                        self.push_toast(ToastKind::Error, format!("Не удалось скопировать плейлист: {err}"));
+                        self.push_toast(
+                            ToastKind::Error,
+                            format!("Не удалось скопировать плейлист: {err}"),
+                        );
                         self.publish_app();
                     }
                 }
             }
             UiCommand::DeleteHybridPlaylist { playlist_id } => {
-                match self.storage.delete_hybrid_playlist(playlist_id.clone()).await {
+                match self
+                    .storage
+                    .delete_hybrid_playlist(playlist_id.clone())
+                    .await
+                {
                     Ok(true) => {
                         if self
                             .state
@@ -1209,6 +1236,9 @@ impl DoreCoreActor {
                     self.trigger_cloud_sync();
                 }
             }
+            UiCommand::CheckServerHealth => {
+                self.spawn_server_health_probes();
+            }
             UiCommand::SetFaultSimulation(_) => {
                 // Intentionally a no-op in production runtime (`is_mock_audio == false`)
             }
@@ -1252,57 +1282,55 @@ impl DoreCoreActor {
             CoreInternalEvent::AuthFinished {
                 token_to_save,
                 result,
-            } => {
-                match result {
-                    Ok(account) => {
-                        let has_plus = account.has_plus;
-                        self.resolver.set_yandex_has_plus(has_plus);
-                        if let Some(tok) = token_to_save {
-                            let save_res = self.credentials.save_yandex_token(&tok);
-                            if let Some(warn) = save_res.warning {
-                                self.push_toast(ToastKind::Info, warn);
-                            }
+            } => match result {
+                Ok(account) => {
+                    let has_plus = account.has_plus;
+                    self.resolver.set_yandex_has_plus(has_plus);
+                    if let Some(tok) = token_to_save {
+                        let save_res = self.credentials.save_yandex_token(&tok);
+                        if let Some(warn) = save_res.warning {
+                            self.push_toast(ToastKind::Info, warn);
                         }
-                        self.state.auth = AuthStatus::Authenticated(account.clone());
-                        self.health.yandex = ProviderHealth::Healthy;
-                        self.health.offline = false;
-                        if !has_plus {
-                            self.push_toast(
+                    }
+                    self.state.auth = AuthStatus::Authenticated(account.clone());
+                    self.health.yandex = ProviderHealth::Healthy;
+                    self.health.offline = false;
+                    if !has_plus {
+                        self.push_toast(
                                 ToastKind::Info,
                                 "Подписка Яндекс Плюс не найдена: FLAC отключён, используется 320 kbps.".to_owned(),
                             );
-                        }
-                        self.publish_all();
-                        if !self.safe_mode_active.load(Ordering::Acquire) {
-                            self.trigger_cloud_sync();
-                        }
                     }
-                    Err(ProviderError::Unauthorized) => {
-                        let previous = self.state.auth.account().cloned();
-                        self.state.auth = if previous.is_some() || self.config.has_initial_token {
-                            AuthStatus::Expired { previous }
-                        } else {
-                            AuthStatus::SignedOut
-                        };
-                        self.health.yandex = ProviderHealth::AuthRequired;
-                        self.push_toast(
-                            ToastKind::Error,
-                            "Сессия Яндекс Музыки недействительна — войдите снова".to_owned(),
-                        );
-                        self.publish_all();
-                    }
-                    Err(err) => {
-                        if matches!(err, ProviderError::Network(_) | ProviderError::Timeout) {
-                            self.health.yandex = ProviderHealth::Degraded(err.to_string());
-                        }
-                        if matches!(self.state.auth, AuthStatus::Checking) {
-                            self.state.auth = AuthStatus::SignedOut;
-                        }
-                        self.push_toast(ToastKind::Error, format!("Ошибка проверки входа: {err}"));
-                        self.publish_all();
+                    self.publish_all();
+                    if !self.safe_mode_active.load(Ordering::Acquire) {
+                        self.trigger_cloud_sync();
                     }
                 }
-            }
+                Err(ProviderError::Unauthorized) => {
+                    let previous = self.state.auth.account().cloned();
+                    self.state.auth = if previous.is_some() || self.config.has_initial_token {
+                        AuthStatus::Expired { previous }
+                    } else {
+                        AuthStatus::SignedOut
+                    };
+                    self.health.yandex = ProviderHealth::AuthRequired;
+                    self.push_toast(
+                        ToastKind::Error,
+                        "Сессия Яндекс Музыки недействительна — войдите снова".to_owned(),
+                    );
+                    self.publish_all();
+                }
+                Err(err) => {
+                    if matches!(err, ProviderError::Network(_) | ProviderError::Timeout) {
+                        self.health.yandex = ProviderHealth::Degraded(err.to_string());
+                    }
+                    if matches!(self.state.auth, AuthStatus::Checking) {
+                        self.state.auth = AuthStatus::SignedOut;
+                    }
+                    self.push_toast(ToastKind::Error, format!("Ошибка проверки входа: {err}"));
+                    self.publish_all();
+                }
+            },
             CoreInternalEvent::StreamResolved {
                 generation,
                 track,
@@ -1344,28 +1372,26 @@ impl DoreCoreActor {
                     }
                 }
             }
-            CoreInternalEvent::PreparedStreamResolved { track, result } => {
-                match result {
-                    Ok(stream) => {
-                        let effective_loudness = stream.loudness.or(track.loudness);
-                        self.audio.prepare_next(TrackLoadRequest {
-                            track_uri: track.uri.clone(),
-                            source: AudioInputSource::Resolved(stream),
-                            duration_hint: (track.duration_ms > 0)
-                                .then(|| Duration::from_millis(track.duration_ms)),
-                            loudness: effective_loudness,
-                        });
-                    }
-                    Err(err) => {
-                        tracing::warn!(
-                            track = %track.uri,
-                            error = %err,
-                            "15s preload resolution failed even after quality fallback"
-                        );
-                        self.queue.clear_prepared_marker();
-                    }
+            CoreInternalEvent::PreparedStreamResolved { track, result } => match result {
+                Ok(stream) => {
+                    let effective_loudness = stream.loudness.or(track.loudness);
+                    self.audio.prepare_next(TrackLoadRequest {
+                        track_uri: track.uri.clone(),
+                        source: AudioInputSource::Resolved(stream),
+                        duration_hint: (track.duration_ms > 0)
+                            .then(|| Duration::from_millis(track.duration_ms)),
+                        loudness: effective_loudness,
+                    });
                 }
-            }
+                Err(err) => {
+                    tracing::warn!(
+                        track = %track.uri,
+                        error = %err,
+                        "15s preload resolution failed even after quality fallback"
+                    );
+                    self.queue.clear_prepared_marker();
+                }
+            },
             CoreInternalEvent::WaveBatchArrived {
                 is_start,
                 seeds,
@@ -1453,8 +1479,9 @@ impl DoreCoreActor {
                     }
                     // Check 15-second pre-preparation lead time for gapless / crossfade!
                     if tel.is_playing
-                        && let Some(next_track) =
-                            self.queue.take_track_to_prepare(tel.position_ms, self.last_duration_ms)
+                        && let Some(next_track) = self
+                            .queue
+                            .take_track_to_prepare(tel.position_ms, self.last_duration_ms)
                     {
                         self.spawn_prepare_next_track(next_track);
                     }
@@ -1462,6 +1489,16 @@ impl DoreCoreActor {
             }
             CoreInternalEvent::HealthTick => {
                 self.refresh_provider_health().await;
+            }
+            CoreInternalEvent::ServerProbeTick => {
+                self.spawn_server_health_probes();
+            }
+            CoreInternalEvent::ServerProbeFinished { provider, snapshot } => {
+                match provider {
+                    ProviderKind::Yandex => self.health.yandex_server = snapshot,
+                    ProviderKind::SoundCloud => self.health.soundcloud_server = snapshot,
+                }
+                self.publish_health();
             }
             CoreInternalEvent::PersistSessionTick => {
                 if self.state.playback == PlaybackStatus::Playing {
@@ -1505,7 +1542,10 @@ impl DoreCoreActor {
                 }
 
                 // Notify Rotor `trackStarted` when playing a wave track
-                if self.wave.active && !self.wave.demo_mode && track_uri.provider() == ProviderKind::Yandex {
+                if self.wave.active
+                    && !self.wave.demo_mode
+                    && track_uri.provider() == ProviderKind::Yandex
+                {
                     let fb = {
                         let mut guard = self.wave_ctrl.lock().await;
                         guard.notify_track_started(track_uri.native_id())
@@ -1570,7 +1610,10 @@ impl DoreCoreActor {
                 }
 
                 // Send Rotor `trackFinished` feedback
-                if self.wave.active && !self.wave.demo_mode && track_uri.provider() == ProviderKind::Yandex {
+                if self.wave.active
+                    && !self.wave.demo_mode
+                    && track_uri.provider() == ProviderKind::Yandex
+                {
                     let fb = {
                         let mut guard = self.wave_ctrl.lock().await;
                         guard.notify_track_finished(
@@ -1721,7 +1764,10 @@ impl DoreCoreActor {
         {
             let fb = {
                 let mut guard = self.wave_ctrl.lock().await;
-                guard.notify_skip(cur.native_id(), Duration::from_millis(self.last_position_ms))
+                guard.notify_skip(
+                    cur.native_id(),
+                    Duration::from_millis(self.last_position_ms),
+                )
             };
             if let Some(desc) = fb {
                 self.wave.last_feedback = Some(desc);
@@ -2145,6 +2191,42 @@ impl DoreCoreActor {
         }
     }
 
+    fn spawn_server_health_probes(&mut self) {
+        self.health.yandex_server.status = ServerReachability::Checking;
+        self.health.soundcloud_server.status = ServerReachability::Checking;
+        self.publish_health();
+
+        for (provider, url) in [
+            (ProviderKind::Yandex, YANDEX_PROBE_URL),
+            (ProviderKind::SoundCloud, SOUNDCLOUD_PROBE_URL),
+        ] {
+            let net = self.net.clone();
+            let tx = self.internal_tx.clone();
+            tokio::spawn(async move {
+                let checked_at_secs = Some(chrono::Utc::now().timestamp());
+                let snapshot = match net.probe_endpoint(url, SERVER_PROBE_TIMEOUT).await {
+                    Ok(ms) => ServerStatusSnapshot {
+                        status: if ms >= HIGH_LATENCY_THRESHOLD_MS {
+                            ServerReachability::HighLatency
+                        } else {
+                            ServerReachability::Online
+                        },
+                        latency_ms: Some(ms),
+                        error: None,
+                        checked_at_secs,
+                    },
+                    Err(err) => ServerStatusSnapshot {
+                        status: ServerReachability::Unreachable,
+                        latency_ms: None,
+                        error: Some(err.to_string()),
+                        checked_at_secs,
+                    },
+                };
+                let _ = tx.send(CoreInternalEvent::ServerProbeFinished { provider, snapshot });
+            });
+        }
+    }
+
     async fn apply_updated_settings(&mut self, mut next: AppSettings) {
         let prev_proxy = self.state.settings.proxy_url.clone();
         next.cache_used_mb = bytes_to_mb(self.audio.cache_used_bytes());
@@ -2158,8 +2240,8 @@ impl DoreCoreActor {
         if next.proxy_url != prev_proxy
             && let Some(rebuild) = &self.proxy_rebuild
         {
-            let proxy_opt = (!next.proxy_url.trim().is_empty())
-                .then(|| next.proxy_url.trim().to_owned());
+            let proxy_opt =
+                (!next.proxy_url.trim().is_empty()).then(|| next.proxy_url.trim().to_owned());
             let token_opt = self.credentials.load_yandex_token();
             match rebuild(proxy_opt, token_opt) {
                 Ok(bundle) => {
@@ -2173,6 +2255,7 @@ impl DoreCoreActor {
                     self.sync_engine
                         .replace_providers(bundle.yandex_library, bundle.yandex_music);
                     self.push_toast(ToastKind::Success, "Настройки прокси применены".to_owned());
+                    self.spawn_server_health_probes();
                 }
                 Err(err) => {
                     self.push_toast(
@@ -2430,7 +2513,10 @@ fn spawn_audio_bridges(
                     is_playing: tel.is_playing,
                 });
             }
-            if internal_tx.send(CoreInternalEvent::TelemetryTick(tel)).is_err() {
+            if internal_tx
+                .send(CoreInternalEvent::TelemetryTick(tel))
+                .is_err()
+            {
                 break;
             }
         }

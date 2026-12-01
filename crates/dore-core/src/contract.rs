@@ -219,6 +219,8 @@ pub enum UiCommand {
     DismissCrashReport,
     /// Exits Safe Mode for the current session (re-enabling cloud auto-sync).
     ExitSafeMode,
+    /// Triggers an immediate server reachability & RTT latency probe for Yandex & SoundCloud.
+    CheckServerHealth,
     /// Changes mock fault-injection mode (no-op in production core).
     SetFaultSimulation(FaultSimulation),
 }
@@ -584,6 +586,26 @@ pub enum SubsystemHealth {
     Degraded(String),
 }
 
+/// Reachability classification for a remote provider API server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ServerReachability {
+    #[default]
+    Unknown,
+    Checking,
+    Online,
+    HighLatency,
+    Unreachable,
+}
+
+/// Latest HTTP probe result (reachability + RTT latency) for a provider endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ServerStatusSnapshot {
+    pub status: ServerReachability,
+    pub latency_ms: Option<u64>,
+    pub error: Option<String>,
+    pub checked_at_secs: Option<i64>,
+}
+
 /// Aggregated service health published to `HealthBanner`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceHealth {
@@ -591,6 +613,10 @@ pub struct ServiceHealth {
     pub yandex: ProviderHealth,
     /// SoundCloud provider health.
     pub soundcloud: ProviderHealth,
+    /// Yandex Music server reachability & RTT latency.
+    pub yandex_server: ServerStatusSnapshot,
+    /// SoundCloud server reachability & RTT latency.
+    pub soundcloud_server: ServerStatusSnapshot,
     /// Audio engine health (`Simulated` in `MockCore`).
     pub audio_engine: SubsystemHealth,
     /// Global offline indicator.
@@ -606,6 +632,8 @@ impl Default for ServiceHealth {
         Self {
             yandex: ProviderHealth::Healthy,
             soundcloud: ProviderHealth::Healthy,
+            yandex_server: ServerStatusSnapshot::default(),
+            soundcloud_server: ServerStatusSnapshot::default(),
             audio_engine: SubsystemHealth::Simulated,
             offline: false,
             safe_mode: false,
