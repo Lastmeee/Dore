@@ -79,7 +79,7 @@ pub fn PlaylistView(playlist_id: String) -> Element {
             let pid = playlist.summary.id.clone();
 
             rsx! {
-                div { class: "view-enter",
+                div { class: if track_count >= 60 { "view-enter view-fill" } else { "view-enter" },
                     div { class: "playlist-header",
                         div {
                             class: "playlist-cover-lg",
