@@ -437,3 +437,40 @@ async fn bypass_circuit_breaker_does_not_open_breaker_on_failures() {
         }
     );
 }
+
+#[tokio::test]
+async fn probe_endpoint_measures_latency_and_reports_5xx_errors() {
+    let (probe_url, hits) = spawn_test_server(|idx, mut socket| async move {
+        drain_request_headers(&mut socket).await;
+        match idx {
+            0 => write_http_response(&mut socket, "200 OK", &[], "").await,
+            1 => write_http_response(&mut socket, "404 Not Found", &[], "").await,
+            _ => write_http_response(&mut socket, "503 Service Unavailable", &[], "").await,
+        }
+    })
+    .await;
+
+    let client = NetClient::new(fast_test_config()).unwrap();
+
+    let ms_200 = client
+        .probe_endpoint(&probe_url, Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert!(ms_200 < 2_000);
+
+    let ms_404 = client
+        .probe_endpoint(&probe_url, Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert!(ms_404 < 2_000);
+
+    let err_503 = client
+        .probe_endpoint(&probe_url, Duration::from_secs(2))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err_503,
+        ProviderError::ServerError { status: 503, .. }
+    ));
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
+}

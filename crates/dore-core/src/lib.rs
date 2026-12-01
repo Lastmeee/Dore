@@ -15,9 +15,9 @@ pub mod wave;
 pub use contract::{
     ActivePlaylistState, AppSettings, AppState, AuthStatus, CoreCommandError, CoreHandle,
     FaultSimulation, LibraryState, LoadStatus, PlaybackProgress, PlaybackStatus, ProviderHealth,
-    QueueMode, QueueState, RepeatMode, SPECTRUM_BAND_COUNT, SearchState, ServiceHealth,
-    SpectrumBins, SubsystemHealth, ToastKind, ToastMessage, UiCommand, WaveState,
-    default_logs_dir,
+    QueueMode, QueueState, RepeatMode, SPECTRUM_BAND_COUNT, SearchState, ServerReachability,
+    ServerStatusSnapshot, ServiceHealth, SpectrumBins, SubsystemHealth, ToastKind, ToastMessage,
+    UiCommand, WaveState, default_logs_dir,
 };
 pub use mock::{MockCore, MockCoreProviders, TokenPersistence};
 pub use queue::{
