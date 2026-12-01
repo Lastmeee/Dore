@@ -55,6 +55,8 @@ pub struct UiContext {
     pub create_playlist_modal: Signal<bool>,
     /// Track currently staged for the "Add to Playlist" picker modal.
     pub add_to_playlist_track: Signal<Option<UnifiedTrack>>,
+    /// Hotkey action currently waiting for a new key press in Settings.
+    pub recording_hotkey: Signal<Option<crate::hotkeys::HotkeyAction>>,
 
     /// Handle to the core runtime (`MockCore` in Block B, real `dore-core` in Block C).
     pub core: Signal<Arc<dyn CoreHandle>>,

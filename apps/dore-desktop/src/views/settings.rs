@@ -3,10 +3,12 @@
 
 use dioxus::prelude::*;
 use dore_core::{
-    AppSettings, AuthStatus, FaultSimulation, ServerReachability, ServerStatusSnapshot, UiCommand,
+    AppSettings, AuthStatus, FaultSimulation, HotkeySettings, ServerReachability,
+    ServerStatusSnapshot, UiCommand,
 };
 use dore_domain::QualityPreference;
 
+use crate::hotkeys::{ALL_HOTKEY_ACTIONS, format_hotkey_label};
 use crate::state::{AppRoute, UiContext};
 
 #[component]
@@ -366,6 +368,60 @@ pub fn SettingsView() -> Element {
                             }
                         }
                         span { class: "badge badge-lossless", "v{env!(\"CARGO_PKG_VERSION\")}" }
+                    }
+                }
+
+                // Customizable Keyboard Shortcuts
+                section { class: "settings-card",
+                    div { style: "display: flex; align-items: center; justify-content: space-between; gap: 12px;",
+                        div {
+                            h3 { style: "margin: 0; font-size: 16px;", "Горячие клавиши" }
+                            span { style: "font-size: 12px; color: var(--ink-muted);",
+                                "Нажмите на кнопку и выберите комбинацию (работают в любой раскладке)."
+                            }
+                        }
+                        button {
+                            class: "btn btn-secondary btn-sm",
+                            onclick: {
+                                let mut next = settings.clone();
+                                move |_| {
+                                    next.hotkeys = HotkeySettings::default();
+                                    ctx.recording_hotkey.set(None);
+                                    save_settings(next.clone());
+                                }
+                            },
+                            "Сбросить по умолчанию"
+                        }
+                    }
+
+                    for action in ALL_HOTKEY_ACTIONS {
+                        {
+                            let is_recording = *ctx.recording_hotkey.read() == Some(action);
+                            let label = action.label();
+                            let combo_text = if is_recording {
+                                "Нажмите клавишу… (Esc)".to_owned()
+                            } else {
+                                format_hotkey_label(action.get(&settings.hotkeys))
+                            };
+                            rsx! {
+                                div { key: "{label}", class: "settings-row",
+                                    div { class: "settings-label",
+                                        strong { "{label}" }
+                                    }
+                                    button {
+                                        class: if is_recording { "hotkey-kbd-btn recording" } else { "hotkey-kbd-btn" },
+                                        onclick: move |_| {
+                                            if is_recording {
+                                                ctx.recording_hotkey.set(None);
+                                            } else {
+                                                ctx.recording_hotkey.set(Some(action));
+                                            }
+                                        },
+                                        "{combo_text}"
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
