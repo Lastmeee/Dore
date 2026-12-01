@@ -48,8 +48,8 @@ use dore_search::{SearchAggregator, SearchConfig};
 use dore_storage::{Storage, StorageConfig};
 
 use crate::components::{
-    AddToPlaylistModal, AmbientBackground, CreatePlaylistModal, FullscreenPlayer, HealthBanner,
-    PlayerBar, QueueDrawer, Sidebar, SpectrumTelemetryDriver, TitleBar, ToastStack,
+    AddToPlaylistModal, AmbientBackground, CreatePlaylistModal, EqualizerModal, FullscreenPlayer,
+    HealthBanner, PlayerBar, QueueDrawer, Sidebar, SpectrumTelemetryDriver, TitleBar, ToastStack,
     TrayMiniPlayer, TrayMiniPlayerProps, render_boundary_fallback,
 };
 use crate::oauth::OAuthWindowBridge;
@@ -486,6 +486,7 @@ fn App() -> Element {
     let queue_open = use_signal(|| false);
     let fullscreen_open = use_signal(|| false);
     let create_playlist_modal = use_signal(|| false);
+    let eq_modal_open = use_signal(|| false);
     let add_to_playlist_track = use_signal(|| None);
     let mut recording_hotkey = use_signal(|| Option::<hotkeys::HotkeyAction>::None);
     let core_sig = use_signal(|| Arc::clone(&core_handle));
@@ -793,6 +794,7 @@ fn App() -> Element {
         queue_open,
         fullscreen_open,
         create_playlist_modal,
+        eq_modal_open,
         add_to_playlist_track,
         recording_hotkey,
         core: core_sig,
@@ -841,6 +843,7 @@ fn App() -> Element {
             QueueDrawer {}
             FullscreenPlayer {}
             CreatePlaylistModal {}
+            EqualizerModal {}
             AddToPlaylistModal {}
             ToastStack {}
         }

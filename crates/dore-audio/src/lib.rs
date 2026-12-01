@@ -25,8 +25,9 @@ pub use chunk_store::{
 pub use crypto::{apply_optional_decryption, decrypt_aes128_ctr_at_offset};
 pub use decoder::{AudioDecoderSession, AudioError, DecodedStreamInfo, build_codec_registry};
 pub use dsp::{
-    DspResampler, GainAndLimiter, LoudnessMeter, TARGET_LUFS, UNMEASURED_DEFAULT_GAIN,
-    compute_normalization_gain, soft_limit_sample,
+    DspResampler, EQ_BAND_COUNT, EQ_BAND_FREQUENCIES_HZ, EQ_MAX_GAIN_DB, EQ_MIN_GAIN_DB,
+    EqualizerParams, GainAndLimiter, GraphicEqualizer, LoudnessMeter, TARGET_LUFS,
+    UNMEASURED_DEFAULT_GAIN, compute_normalization_gain, soft_limit_sample,
 };
 pub use engine::{
     AudioEngineConfig, AudioEngineHandle, AudioEvent, AudioInputSource, DEFAULT_WATCHDOG_TIMEOUT,

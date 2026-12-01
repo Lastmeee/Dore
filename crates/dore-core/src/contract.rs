@@ -417,8 +417,119 @@ impl Default for HotkeySettings {
     }
 }
 
+/// Number of graphic equalizer bands.
+pub const EQ_BAND_COUNT: usize = 10;
+
+/// Display labels for the 10 graphic equalizer frequency bands.
+pub const EQ_BAND_LABELS: [&str; EQ_BAND_COUNT] = [
+    "32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
+];
+
+/// Built-in graphic equalizer preset definition.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EqualizerPreset {
+    /// Stable identifier persisted in settings (`"flat"`, `"rock"`, etc.).
+    pub id: &'static str,
+    /// Localized display label.
+    pub label: &'static str,
+    /// Preamp gain in dB.
+    pub preamp_db: f32,
+    /// Per-band gain values in dB (`-12.0..=+12.0`).
+    pub bands_db: [f32; EQ_BAND_COUNT],
+}
+
+/// Built-in equalizer presets.
+pub const EQUALIZER_PRESETS: &[EqualizerPreset] = &[
+    EqualizerPreset {
+        id: "flat",
+        label: "Ровный",
+        preamp_db: 0.0,
+        bands_db: [0.0; EQ_BAND_COUNT],
+    },
+    EqualizerPreset {
+        id: "bass_boost",
+        label: "Бас+",
+        preamp_db: -2.0,
+        bands_db: [6.0, 5.0, 3.5, 1.5, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0],
+    },
+    EqualizerPreset {
+        id: "vocal",
+        label: "Вокал",
+        preamp_db: -1.0,
+        bands_db: [-2.0, -1.0, 0.0, 1.5, 3.5, 4.5, 3.5, 1.5, 0.0, -1.0],
+    },
+    EqualizerPreset {
+        id: "rock",
+        label: "Рок",
+        preamp_db: -1.5,
+        bands_db: [4.5, 3.5, 2.0, 0.0, -1.0, 0.5, 2.5, 4.0, 4.5, 4.0],
+    },
+    EqualizerPreset {
+        id: "electronic",
+        label: "Электроника",
+        preamp_db: -2.0,
+        bands_db: [5.5, 4.5, 2.0, 0.0, -1.5, 0.5, 2.0, 3.5, 4.5, 5.0],
+    },
+    EqualizerPreset {
+        id: "pop",
+        label: "Поп",
+        preamp_db: -1.0,
+        bands_db: [-1.0, 1.5, 3.0, 3.5, 2.0, 0.0, -1.0, -0.5, 1.5, 2.5],
+    },
+    EqualizerPreset {
+        id: "jazz",
+        label: "Джаз",
+        preamp_db: -1.0,
+        bands_db: [2.5, 2.0, 1.0, 1.5, -1.0, -1.0, 0.5, 2.0, 3.0, 3.5],
+    },
+    EqualizerPreset {
+        id: "classical",
+        label: "Классика",
+        preamp_db: -1.0,
+        bands_db: [3.5, 2.5, 1.5, 0.5, -0.5, 0.0, 1.0, 2.5, 3.5, 4.0],
+    },
+];
+
+/// Persisted 10-band graphic equalizer configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EqualizerSettings {
+    /// Whether the equalizer is active.
+    pub enabled: bool,
+    /// Active preset ID (`"flat"`, `"rock"`, ..., or `"custom"`).
+    pub preset: String,
+    /// Preamp gain in dB (`-12.0..=+12.0`).
+    pub preamp_db: f32,
+    /// Per-band gain in dB (`-12.0..=+12.0`).
+    pub bands_db: [f32; EQ_BAND_COUNT],
+}
+
+impl Default for EqualizerSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            preset: "flat".to_owned(),
+            preamp_db: 0.0,
+            bands_db: [0.0; EQ_BAND_COUNT],
+        }
+    }
+}
+
+impl EqualizerSettings {
+    /// Applies a built-in preset by ID and returns `true` if found.
+    pub fn apply_preset(&mut self, preset_id: &str) -> bool {
+        let Some(found) = EQUALIZER_PRESETS.iter().find(|p| p.id == preset_id) else {
+            return false;
+        };
+        self.preset = found.id.to_owned();
+        self.preamp_db = found.preamp_db;
+        self.bands_db = found.bands_db;
+        true
+    }
+}
+
 /// User-configurable application settings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     /// Preferred streaming audio quality (defaults to `Lossless` per owner decision).
@@ -443,6 +554,8 @@ pub struct AppSettings {
     pub discord_client_id: String,
     /// Customizable playback & volume keyboard shortcuts.
     pub hotkeys: HotkeySettings,
+    /// 10-band graphic equalizer settings.
+    pub equalizer: EqualizerSettings,
     /// Path to the rotating logs directory displayed in Settings.
     pub logs_dir: String,
 }
@@ -461,6 +574,7 @@ impl Default for AppSettings {
             discord_rpc_enabled: true,
             discord_client_id: String::new(),
             hotkeys: HotkeySettings::default(),
+            equalizer: EqualizerSettings::default(),
             logs_dir: default_logs_dir(),
         }
     }
@@ -737,4 +851,29 @@ pub trait CoreHandle: Send + Sync {
 
     /// Subscribes to 60 Hz [`SpectrumBins`] telemetry (canvas spectrum & orb bass pulse only).
     fn subscribe_spectrum(&self) -> watch::Receiver<SpectrumBins>;
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_settings_deserializes_legacy_json_without_equalizer() {
+        let legacy = r#"{"quality":"high","cache_limit_mb":1024}"#;
+        let parsed: AppSettings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.quality, QualityPreference::High);
+        assert_eq!(parsed.cache_limit_mb, 1024);
+        assert_eq!(parsed.equalizer, EqualizerSettings::default());
+    }
+
+    #[test]
+    fn equalizer_settings_apply_preset_updates_bands_and_preamp() {
+        let mut eq = EqualizerSettings::default();
+        assert!(eq.apply_preset("rock"));
+        assert_eq!(eq.preset, "rock");
+        assert!((eq.preamp_db - (-1.5)).abs() < 1e-6);
+        assert!((eq.bands_db[0] - 4.5).abs() < 1e-6);
+        assert!(!eq.apply_preset("nonexistent"));
+    }
 }

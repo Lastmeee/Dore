@@ -163,8 +163,10 @@ impl DoreCore {
         ));
         let re_resolver: Arc<dyn StreamReResolver> = resolver.clone();
 
+        let mut audio_config = config.audio_config.clone();
+        audio_config.equalizer = equalizer_settings_to_audio(&config.initial_settings.equalizer);
         let (audio, audio_events) = AudioEngineHandle::spawn(
-            config.audio_config.clone(),
+            audio_config,
             deps.providers.net.clone(),
             rt_handle,
             Some(re_resolver),
@@ -2243,6 +2245,8 @@ impl DoreCoreActor {
         self.resolver.set_quality(next.quality);
         self.audio.set_normalization(next.normalization_enabled);
         self.audio.set_crossfade_ms(next.crossfade_ms);
+        self.audio
+            .set_equalizer(equalizer_settings_to_audio(&next.equalizer));
         self.audio.set_cache_limit_mb(next.cache_limit_mb);
         self.discord_rpc
             .configure(next.discord_rpc_enabled, next.discord_client_id.clone());
@@ -2346,6 +2350,7 @@ impl DoreCoreActor {
             new_audio.set_muted(self.state.muted);
             new_audio.set_normalization(self.state.settings.normalization_enabled);
             new_audio.set_crossfade_ms(self.state.settings.crossfade_ms);
+            new_audio.set_equalizer(equalizer_settings_to_audio(&self.state.settings.equalizer));
             spawn_audio_bridges(
                 &new_audio,
                 new_audio_events,
@@ -2591,6 +2596,16 @@ fn map_circuit_to_health(snapshot: CircuitStateSnapshot) -> ProviderHealth {
             "предохранитель открыт (повтор через {} с)",
             remaining.as_secs().max(1)
         )),
+    }
+}
+
+fn equalizer_settings_to_audio(
+    eq: &crate::contract::EqualizerSettings,
+) -> dore_audio::EqualizerParams {
+    dore_audio::EqualizerParams {
+        enabled: eq.enabled,
+        preamp_db: eq.preamp_db,
+        band_gains_db: eq.bands_db,
     }
 }
 

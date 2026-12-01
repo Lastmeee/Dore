@@ -53,6 +53,8 @@ pub struct UiContext {
     pub fullscreen_open: Signal<bool>,
     /// Whether the "New Hybrid Playlist" modal is open.
     pub create_playlist_modal: Signal<bool>,
+    /// Whether the 10-band Equalizer modal is open.
+    pub eq_modal_open: Signal<bool>,
     /// Track currently staged for the "Add to Playlist" picker modal.
     pub add_to_playlist_track: Signal<Option<UnifiedTrack>>,
     /// Hotkey action currently waiting for a new key press in Settings.

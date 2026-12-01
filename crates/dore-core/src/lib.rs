@@ -14,6 +14,7 @@ pub mod wave;
 
 pub use contract::{
     ActivePlaylistState, AppSettings, AppState, AuthStatus, CoreCommandError, CoreHandle,
+    EQ_BAND_COUNT, EQ_BAND_LABELS, EQUALIZER_PRESETS, EqualizerPreset, EqualizerSettings,
     FaultSimulation, HotkeySettings, LibraryState, LoadStatus, PlaybackProgress, PlaybackStatus,
     ProviderHealth, QueueMode, QueueState, RepeatMode, SPECTRUM_BAND_COUNT, SearchState,
     ServerReachability, ServerStatusSnapshot, ServiceHealth, SpectrumBins, SubsystemHealth,

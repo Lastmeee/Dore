@@ -8,6 +8,7 @@ use dore_core::{
 };
 use dore_domain::QualityPreference;
 
+use crate::components::EqualizerPanel;
 use crate::hotkeys::{ALL_HOTKEY_ACTIONS, format_hotkey_label};
 use crate::state::{AppRoute, UiContext};
 
@@ -178,6 +179,19 @@ pub fn SettingsView() -> Element {
                             }
                         }
                     }
+                }
+
+                // Equalizer (10-band)
+                section { class: "settings-card",
+                    div { style: "display: flex; align-items: center; justify-content: space-between; gap: 8px;",
+                        h3 { style: "margin: 0; font-size: 16px;", "Эквалайзер (10 полос)" }
+                        button {
+                            class: "btn btn-secondary btn-sm",
+                            onclick: move |_| ctx.eq_modal_open.set(true),
+                            "Открыть в окне"
+                        }
+                    }
+                    EqualizerPanel { compact: true }
                 }
 
                 // Cache & Network Proxy

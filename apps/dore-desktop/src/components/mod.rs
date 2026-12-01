@@ -1,6 +1,7 @@
 //! Reusable UI components for Dore Desktop.
 
 pub mod ambient_background;
+pub mod equalizer_panel;
 pub mod fullscreen_player;
 pub mod health_banner;
 pub mod icons;
@@ -15,6 +16,7 @@ pub mod track_row;
 pub mod tray_mini_player;
 
 pub use ambient_background::AmbientBackground;
+pub use equalizer_panel::{EqualizerModal, EqualizerPanel};
 pub use fullscreen_player::FullscreenPlayer;
 pub use health_banner::HealthBanner;
 pub use modals::{AddToPlaylistModal, CreatePlaylistModal, ToastStack, render_boundary_fallback};

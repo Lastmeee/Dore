@@ -8,7 +8,7 @@ use dore_domain::ProviderKind;
 
 use crate::components::icons::{
     IconExpand, IconHeart, IconMusic, IconNext, IconPause, IconPlay, IconPrev, IconQueue,
-    IconRepeat, IconShuffle, IconVolume,
+    IconRepeat, IconShuffle, IconSliders, IconVolume,
 };
 use crate::components::spectrum_canvas::{SpectrumCanvas, SpectrumSize};
 use crate::state::{UiContext, format_duration_ms};
@@ -62,6 +62,7 @@ pub fn PlayerBar() -> Element {
     let muted = app.muted;
     let shuffle = app.shuffle;
     let repeat_mode = app.repeat_mode;
+    let eq_enabled = app.settings.equalizer.enabled;
     let queue_len = app.queue.items.len();
     let is_liked = current
         .as_ref()
@@ -71,6 +72,7 @@ pub fn PlayerBar() -> Element {
     let is_playing = playback == PlaybackStatus::Playing;
     let has_current = current.is_some();
     let queue_open = *ctx.queue_open.read();
+    let eq_modal_open = *ctx.eq_modal_open.read();
     let volume_pct = if muted { 0 } else { (volume * 100.0).round() as u32 };
 
     rsx! {
@@ -180,9 +182,19 @@ pub fn PlayerBar() -> Element {
                 IsolatedSeekBar {}
             }
 
-            // Right: Mini live 32-band canvas spectrum, Queue drawer toggle, Fullscreen toggle, Volume
+            // Right: Mini live 32-band canvas spectrum, EQ, Queue drawer toggle, Fullscreen toggle, Volume
             div { class: "player-right",
                 SpectrumCanvas { size: SpectrumSize::Mini }
+
+                button {
+                    class: if eq_enabled || eq_modal_open { "icon-btn active" } else { "icon-btn" },
+                    title: "Эквалайзер",
+                    onclick: move |_| {
+                        let cur = *ctx.eq_modal_open.peek();
+                        ctx.eq_modal_open.set(!cur);
+                    },
+                    IconSliders {}
+                }
 
                 button {
                     class: if queue_open { "icon-btn active" } else { "icon-btn" },
