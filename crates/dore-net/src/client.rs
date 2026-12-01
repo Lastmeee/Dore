@@ -367,6 +367,33 @@ impl NetClient {
             .record_external_failure(err);
     }
 
+    /// Measures HTTP round-trip latency (in ms) to `url` using a lightweight `HEAD` request
+    /// without affecting per-provider circuit breakers or rate limiters.
+    /// Any non-5xx HTTP response (including 401/403/404/405) proves the server is reachable.
+    pub async fn probe_endpoint(&self, url: &str, timeout: Duration) -> Result<u64, ProviderError> {
+        let started = std::time::Instant::now();
+        let fut = async {
+            match self.http.head(url).timeout(timeout).send().await {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if status.is_server_error() {
+                        Err(ProviderError::ServerError {
+                            status: status.as_u16(),
+                            message: status.canonical_reason().unwrap_or("HTTP error").to_owned(),
+                        })
+                    } else {
+                        Ok(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX))
+                    }
+                }
+                Err(err) => Err(map_reqwest_error(&err, None)),
+            }
+        };
+
+        tokio::time::timeout(timeout, fut)
+            .await
+            .unwrap_or(Err(ProviderError::Timeout))
+    }
+
     /// Executes `request`, buffering the full response body within the request deadline,
     /// retrying transient failures on idempotent requests, and translating HTTP errors into [`ProviderError`].
     pub async fn send_bytes(&self, request: NetRequest) -> Result<NetResponse, ProviderError> {
