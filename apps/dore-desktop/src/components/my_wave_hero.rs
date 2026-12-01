@@ -61,19 +61,27 @@ pub fn MyWaveHeroButton() -> Element {
 
     rsx! {
         section { class: "wave-hero",
-            div { class: "wave-orb-wrap",
-                div { class: "wave-orb-halo" }
+            div { class: if wave_playing { "wave-orb-wrap playing" } else { "wave-orb-wrap" },
+                div { class: "wave-orb-halo", aria_hidden: "true" }
+                div { class: "vinyl-pulse-ring ring-1", aria_hidden: "true" }
+                div { class: "vinyl-pulse-ring ring-2", aria_hidden: "true" }
+                div { class: "vinyl-pulse-ring ring-3", aria_hidden: "true" }
                 button {
                     class: if wave_playing { "wave-orb-btn playing" } else { "wave-orb-btn" },
                     title: if wave_playing { "Пауза «Моей волны»" } else { "Запустить «Мою волну»" },
                     onclick: toggle_wave,
+                    div { class: "vinyl-disc", aria_hidden: "true",
+                        div { class: "vinyl-grooves" }
+                        div { class: "vinyl-sheen" }
+                    }
                     div { class: "wave-orb-inner",
+                        div { class: "vinyl-spindle-ring", aria_hidden: "true" }
                         if wave.status == LoadStatus::Loading {
-                            span { style: "font-size: 12px; font-weight: 700;", "…" }
+                            span { style: "font-size: 12px; font-weight: 700; position: relative;", "…" }
                         } else if wave_playing {
-                            IconPause { size: 28 }
+                            IconPause { size: 26 }
                         } else {
-                            IconPlay { size: 28 }
+                            IconPlay { size: 26 }
                         }
                     }
                 }

@@ -186,6 +186,12 @@ button:disabled {
   opacity: 0.28;
   transform: none;
 }
+.dore-shell[data-visuals="simplified"] .vinyl-pulse-ring {
+  display: none;
+}
+.dore-shell[data-visuals="simplified"] .wave-orb-halo {
+  filter: none;
+}
 .dore-shell[data-visuals="simplified"] .glass-panel,
 .dore-shell[data-visuals="simplified"] .sidebar,
 .dore-shell[data-visuals="simplified"] .player-bar,
@@ -726,8 +732,8 @@ button:disabled {
 
 .wave-orb-wrap {
   position: relative;
-  width: 172px;
-  height: 172px;
+  width: 176px;
+  height: 176px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -735,88 +741,231 @@ button:disabled {
 
 .wave-orb-halo {
   position: absolute;
-  inset: -14px;
+  inset: -16px;
   border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    rgba(255, 188, 72, 0.45) 0%,
-    rgba(255, 90, 74, 0.25) 45%,
-    rgba(139, 92, 246, 0.08) 70%,
-    transparent 78%
+  background: conic-gradient(
+    from 90deg,
+    rgba(255, 92, 138, 0.42),
+    rgba(255, 188, 72, 0.42),
+    rgba(52, 211, 153, 0.36),
+    rgba(56, 189, 248, 0.42),
+    rgba(168, 85, 247, 0.44),
+    rgba(255, 92, 138, 0.42)
   );
-  filter: blur(20px);
-  transform: scale(calc(0.95 + var(--bass-energy) * 0.28));
+  filter: blur(22px);
+  opacity: 0.68;
+  transform: scale(calc(0.94 + var(--bass-energy) * 0.3));
   transition: opacity 400ms var(--ease-dore);
   pointer-events: none;
 }
 
-.wave-orb-btn {
-  position: relative;
+.wave-orb-wrap.playing .wave-orb-halo {
+  opacity: 0.95;
+}
+
+.vinyl-pulse-ring {
+  position: absolute;
   width: 152px;
   height: 152px;
   border-radius: 50%;
+  padding: 2px;
   background: conic-gradient(
-    from 140deg,
+    from 0deg,
+    #ff5c8a,
     #ffcf4d,
-    #ff6b4a,
-    #d946ef,
-    #6366f1,
+    #34d399,
     #38bdf8,
-    #ffcf4d
+    #818cf8,
+    #e879f9,
+    #ff5c8a
   );
-  box-shadow:
-    0 18px 44px rgba(255, 107, 74, 0.35),
-    inset 0 0 28px rgba(255, 255, 255, 0.35);
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  filter: drop-shadow(0 0 10px rgba(168, 85, 247, 0.55));
+  pointer-events: none;
+  opacity: 0;
+  animation: vinylPulseIdle 4.2s ease-out infinite;
+}
+
+.vinyl-pulse-ring.ring-1 {
+  animation-delay: 0s;
+}
+
+.vinyl-pulse-ring.ring-2 {
+  animation-delay: -1.4s;
+}
+
+.vinyl-pulse-ring.ring-3 {
+  animation-delay: -2.8s;
+}
+
+.wave-orb-wrap.playing .vinyl-pulse-ring {
+  animation: vinylPulsePlay 2.4s cubic-bezier(0.16, 0.72, 0.32, 1) infinite;
+}
+
+.wave-orb-wrap.playing .vinyl-pulse-ring.ring-1 {
+  animation-delay: 0s;
+}
+
+.wave-orb-wrap.playing .vinyl-pulse-ring.ring-2 {
+  animation-delay: -0.8s;
+}
+
+.wave-orb-wrap.playing .vinyl-pulse-ring.ring-3 {
+  animation-delay: -1.6s;
+}
+
+.wave-orb-btn {
+  position: relative;
+  z-index: 2;
+  width: 152px;
+  height: 152px;
+  border-radius: 50%;
+  padding: 0;
+  border: none;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
-  transform: scale(calc(1 + var(--bass-energy) * 0.12));
-  transition: box-shadow 260ms var(--ease-dore), filter 260ms var(--ease-dore);
+  cursor: pointer;
+  transform: scale(calc(1 + var(--bass-energy) * 0.09));
+  transition: filter 260ms var(--ease-dore);
 }
 
 .wave-orb-btn:hover {
   filter: brightness(1.08);
-  box-shadow:
-    0 22px 56px rgba(255, 130, 74, 0.5),
-    inset 0 0 34px rgba(255, 255, 255, 0.45);
 }
 
-.wave-orb-btn.playing {
-  animation: orbSpin 14s linear infinite;
+.wave-orb-btn:hover .vinyl-disc {
+  box-shadow:
+    0 22px 56px rgba(168, 85, 247, 0.48),
+    0 0 0 2px rgba(255, 255, 255, 0.22),
+    inset 0 0 0 4px rgba(10, 12, 20, 0.55),
+    inset 0 0 26px rgba(0, 0, 0, 0.35);
+}
+
+.vinyl-disc {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  background: conic-gradient(
+    from 140deg,
+    #ff4d79,
+    #ff9f43,
+    #ffdf4d,
+    #34d399,
+    #38bdf8,
+    #6366f1,
+    #d946ef,
+    #ff4d79
+  );
+  box-shadow:
+    0 18px 44px rgba(168, 85, 247, 0.32),
+    0 0 0 2px rgba(255, 255, 255, 0.14),
+    inset 0 0 0 4px rgba(10, 12, 20, 0.55),
+    inset 0 0 24px rgba(0, 0, 0, 0.38);
+  animation: vinylSpin 18s linear infinite;
+  transition: box-shadow 260ms var(--ease-dore);
+}
+
+.wave-orb-btn.playing .vinyl-disc {
+  animation: vinylSpin 4.5s linear infinite;
+}
+
+.vinyl-grooves {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: repeating-radial-gradient(
+    circle at center,
+    rgba(8, 10, 18, 0.34) 0px,
+    rgba(8, 10, 18, 0.34) 1px,
+    rgba(255, 255, 255, 0.06) 1px,
+    rgba(255, 255, 255, 0.06) 2px,
+    transparent 2px,
+    transparent 4.5px
+  );
+  pointer-events: none;
+}
+
+.vinyl-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 25deg,
+    transparent 0deg,
+    rgba(255, 255, 255, 0.28) 24deg,
+    transparent 52deg,
+    transparent 180deg,
+    rgba(255, 255, 255, 0.22) 204deg,
+    transparent 232deg
+  );
+  mix-blend-mode: screen;
+  pointer-events: none;
 }
 
 .wave-orb-inner {
-  width: 72px;
-  height: 72px;
+  position: relative;
+  z-index: 3;
+  width: 64px;
+  height: 64px;
   border-radius: 50%;
-  background: rgba(10, 11, 18, 0.52);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: radial-gradient(
+    circle at 35% 30%,
+    rgba(34, 38, 58, 0.92),
+    rgba(10, 12, 20, 0.94)
+  );
+  border: 2px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 4px 18px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 4px rgba(255, 255, 255, 0.05);
   display: flex;
   align-items: center;
   justify-content: center;
   color: #ffffff;
 }
 
-.wave-orb-btn.playing .wave-orb-inner {
-  animation: orbSpinReverse 14s linear infinite;
+.vinyl-spindle-ring {
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  pointer-events: none;
 }
 
-@keyframes orbSpin {
-  from {
-    transform: rotate(0deg) scale(calc(1 + var(--bass-energy) * 0.12));
-  }
-  to {
-    transform: rotate(360deg) scale(calc(1 + var(--bass-energy) * 0.12));
-  }
-}
-
-@keyframes orbSpinReverse {
+@keyframes vinylSpin {
   from {
     transform: rotate(0deg);
   }
   to {
-    transform: rotate(-360deg);
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes vinylPulseIdle {
+  0% {
+    transform: scale(0.98);
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(1.36);
+    opacity: 0;
+  }
+}
+
+@keyframes vinylPulsePlay {
+  0% {
+    transform: scale(calc(1 + var(--bass-energy) * 0.08));
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(calc(1.52 + var(--bass-energy) * 0.22));
+    opacity: 0;
   }
 }
 
