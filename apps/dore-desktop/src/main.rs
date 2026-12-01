@@ -578,6 +578,15 @@ fn App() -> Element {
     });
     let _keep_tray_alive = &tray_rx_slot.0;
 
+    let tray_event_tx = tray_rx_slot.1.clone();
+    dioxus::desktop::use_tray_icon_event_handler(move |event| {
+        if let Some(action) = tray::map_tray_icon_event(event)
+            && let Some(tx) = &tray_event_tx
+        {
+            let _ = tx.send(action);
+        }
+    });
+
     use_future({
         let core = Arc::clone(&core_handle);
         let tx_opt = tray_rx_slot.1.clone();
@@ -593,12 +602,15 @@ fn App() -> Element {
                     return;
                 };
                 let mut mini_window: Option<std::rc::Rc<dioxus::desktop::DesktopService>> = None;
+                let mut last_mini_shown_at: Option<std::time::Instant> = None;
+                let mut last_mini_hidden_at: Option<std::time::Instant> = None;
 
                 while let Some(action) = rx.recv().await {
                     match action {
                         tray::TrayAction::ShowWindow => {
                             if let Some(mini) = &mini_window {
                                 mini.set_visible(false);
+                                last_mini_hidden_at = Some(std::time::Instant::now());
                             }
                             let win = dioxus::desktop::window();
                             win.set_visible(true);
@@ -607,26 +619,65 @@ fn App() -> Element {
                             let _ = core.send(UiCommand::SetWindowVisible(true));
                         }
                         tray::TrayAction::HideMiniPlayer => {
-                            if let Some(mini) = &mini_window {
+                            if last_mini_shown_at
+                                .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
+                            {
+                                continue;
+                            }
+                            if let Some(mini) = &mini_window
+                                && mini.is_visible()
+                            {
                                 mini.set_visible(false);
+                                last_mini_hidden_at = Some(std::time::Instant::now());
                             }
                         }
                         tray::TrayAction::ToggleMiniPlayer { x, y } => {
+                            if last_mini_hidden_at
+                                .is_some_and(|t| t.elapsed() < Duration::from_millis(250))
+                            {
+                                continue;
+                            }
+
                             let main_win = dioxus::desktop::window();
                             let scale = main_win.scale_factor().max(1.0);
                             let phys_w = 324.0 * scale;
                             let phys_h = 196.0 * scale;
-                            let pos_x = (x - phys_w * 0.5).max(12.0).round() as i32;
-                            let pos_y = (y - phys_h - 12.0 * scale).max(12.0).round() as i32;
-                            let target_pos = PhysicalPosition::new(pos_x, pos_y);
+                            let margin = 12.0 * scale;
+                            let raw_x = x - phys_w * 0.5;
+                            let raw_y = y - phys_h - margin;
+                            let (clamped_x, clamped_y) = if let Some(mon) =
+                                main_win.current_monitor().or_else(|| main_win.primary_monitor())
+                            {
+                                let mon_pos = mon.position();
+                                let mon_size = mon.size();
+                                let min_x = f64::from(mon_pos.x) + margin;
+                                let max_x = (f64::from(mon_pos.x) + f64::from(mon_size.width)
+                                    - phys_w
+                                    - margin)
+                                    .max(min_x);
+                                let min_y = f64::from(mon_pos.y) + margin;
+                                let max_y = (f64::from(mon_pos.y) + f64::from(mon_size.height)
+                                    - phys_h
+                                    - margin)
+                                    .max(min_y);
+                                (raw_x.clamp(min_x, max_x), raw_y.clamp(min_y, max_y))
+                            } else {
+                                (raw_x.max(margin), raw_y.max(margin))
+                            };
+                            let target_pos = PhysicalPosition::new(
+                                clamped_x.round() as i32,
+                                clamped_y.round() as i32,
+                            );
 
                             if let Some(mini) = &mini_window {
                                 if mini.is_visible() {
                                     mini.set_visible(false);
+                                    last_mini_hidden_at = Some(std::time::Instant::now());
                                 } else {
                                     mini.set_outer_position(target_pos);
                                     mini.set_visible(true);
                                     mini.set_focus();
+                                    last_mini_shown_at = Some(std::time::Instant::now());
                                 }
                             } else if let Some(tx) = &tx_opt {
                                 let mut wb = WindowBuilder::new()
@@ -655,6 +706,7 @@ fn App() -> Element {
                                     *guard = Some(created.id());
                                 }
                                 created.set_focus();
+                                last_mini_shown_at = Some(std::time::Instant::now());
                                 mini_window = Some(created);
                             }
                         }
