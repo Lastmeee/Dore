@@ -1731,7 +1731,7 @@ dependencies = [
 
 [[package]]
 name = "dore-audio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "async-trait",
@@ -1762,7 +1762,7 @@ dependencies = [
 
 [[package]]
 name = "dore-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1784,7 +1784,7 @@ dependencies = [
 
 [[package]]
 name = "dore-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1809,7 +1809,7 @@ dependencies = [
 
 [[package]]
 name = "dore-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dioxus",
  "dore-audio",
@@ -1830,7 +1830,7 @@ dependencies = [
 
 [[package]]
 name = "dore-domain"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1841,7 +1841,7 @@ dependencies = [
 
 [[package]]
 name = "dore-net"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "dore-domain",
@@ -1861,7 +1861,7 @@ dependencies = [
 
 [[package]]
 name = "dore-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "directories",
@@ -1881,7 +1881,7 @@ dependencies = [
 
 [[package]]
 name = "dore-provider-sc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1899,7 +1899,7 @@ dependencies = [
 
 [[package]]
 name = "dore-provider-yandex"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "async-trait",
@@ -1924,7 +1924,7 @@ dependencies = [
 
 [[package]]
 name = "dore-search"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "dore-domain",
@@ -1936,7 +1936,7 @@ dependencies = [
 
 [[package]]
 name = "dore-storage"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "dore-domain",
