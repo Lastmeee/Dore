@@ -133,6 +133,7 @@ pub struct NetRequest {
     idempotency: Idempotency,
     timeout_kind: TimeoutKind,
     defer_circuit_success: bool,
+    bypass_circuit_breaker: bool,
 }
 
 impl NetRequest {
@@ -150,6 +151,7 @@ impl NetRequest {
             idempotency: Idempotency::Auto,
             timeout_kind: TimeoutKind::Api,
             defer_circuit_success: false,
+            bypass_circuit_breaker: false,
         }
     }
 
@@ -258,6 +260,15 @@ impl NetRequest {
         self.defer_circuit_success = true;
         self
     }
+
+    /// Skips per-provider circuit breaker acquisition/recording for this request
+    /// (used for speculative prefetch and third-party CDN media segments so a transient
+    /// CDN hiccup does not trip the API-level circuit breaker).
+    #[must_use]
+    pub const fn bypass_circuit_breaker(mut self) -> Self {
+        self.bypass_circuit_breaker = true;
+        self
+    }
 }
 
 /// Completed buffered HTTP response returned by [`NetClient::send_bytes`].
@@ -351,14 +362,20 @@ impl NetClient {
     /// Records a provider-level failure discovered after HTTP transport (e.g. `ApiChanged` when
     /// SoundCloud's JS bundle scraping or JSON schema parsing fails despite HTTP 200).
     pub fn record_provider_failure(&self, provider: ProviderKind, err: &ProviderError) {
-        self.guard_for(provider).circuit.record_external_failure(err);
+        self.guard_for(provider)
+            .circuit
+            .record_external_failure(err);
     }
 
     /// Executes `request`, buffering the full response body within the request deadline,
     /// retrying transient failures on idempotent requests, and translating HTTP errors into [`ProviderError`].
     pub async fn send_bytes(&self, request: NetRequest) -> Result<NetResponse, ProviderError> {
         let guard = self.guard_for(request.provider);
-        let permit = guard.circuit.acquire()?;
+        let permit = if request.bypass_circuit_breaker {
+            None
+        } else {
+            Some(guard.circuit.acquire()?)
+        };
 
         let secret = request.auth.as_ref().map(AuthScheme::token);
         let safe_url = redact_url_str(&request.url, secret);
@@ -389,10 +406,12 @@ impl NetClient {
                         bytes = resp.body.len(),
                         "HTTP request succeeded"
                     );
-                    if request.defer_circuit_success {
-                        permit.finish_deferred();
-                    } else {
-                        permit.record_success();
+                    if let Some(permit) = permit {
+                        if request.defer_circuit_success {
+                            permit.finish_deferred();
+                        } else {
+                            permit.record_success();
+                        }
                     }
                     return Ok(resp);
                 }
@@ -421,7 +440,9 @@ impl NetClient {
                         error = %err,
                         "HTTP request failed"
                     );
-                    permit.record_failure(&err);
+                    if let Some(permit) = permit {
+                        permit.record_failure(&err);
+                    }
                     return Err(err);
                 }
             }
@@ -470,7 +491,11 @@ impl NetClient {
         }
 
         let guard = self.guard_for(request.provider);
-        let permit = guard.circuit.acquire()?;
+        let permit = if request.bypass_circuit_breaker {
+            None
+        } else {
+            Some(guard.circuit.acquire()?)
+        };
 
         let secret = request.auth.as_ref().map(AuthScheme::token);
         let safe_url = redact_url_str(&request.url, secret);
@@ -484,7 +509,9 @@ impl NetClient {
             let outcome = self.open_stream_once(&request, deadline, secret).await;
             match outcome {
                 Ok(resp) => {
-                    permit.record_success();
+                    if let Some(permit) = permit {
+                        permit.record_success();
+                    }
                     return Ok(resp);
                 }
                 Err(err) => {
@@ -512,7 +539,9 @@ impl NetClient {
                         error = %err,
                         "stream open failed"
                     );
-                    permit.record_failure(&err);
+                    if let Some(permit) = permit {
+                        permit.record_failure(&err);
+                    }
                     return Err(err);
                 }
             }

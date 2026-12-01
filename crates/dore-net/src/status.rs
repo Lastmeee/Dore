@@ -68,10 +68,21 @@ pub fn map_reqwest_error(err: &reqwest::Error, secret: Option<&SecretToken>) -> 
         return ProviderError::Timeout;
     }
 
-    // Strip embedded URL via `without_url` when building display text, and scrub any residual text.
-    let raw_msg = err.to_string();
+    // Strip embedded URL (` for url (...)`) when building display text, and scrub any residual text.
+    let raw_msg = strip_reqwest_url(&err.to_string());
     let scrubbed = scrub_sensitive_text(&raw_msg, secret);
     ProviderError::Network(scrubbed)
+}
+
+fn strip_reqwest_url(raw: &str) -> String {
+    if let Some((prefix, rest)) = raw.split_once(" for url (") {
+        if let Some(close_idx) = rest.find(')') {
+            let suffix = rest.get(close_idx.saturating_add(1)..).unwrap_or("");
+            return format!("{prefix}{suffix}");
+        }
+        return prefix.to_owned();
+    }
+    raw.to_owned()
 }
 
 fn sanitize_body_snippet(
@@ -157,6 +168,19 @@ mod tests {
         assert_eq!(
             parse_retry_after(&headers, base),
             Some(Duration::from_secs(12))
+        );
+    }
+
+    #[test]
+    fn strips_reqwest_for_url_suffix_preserving_message() {
+        let raw = "error sending request for url (https://cf-hls-media.sndcdn.com/playlist/123.m3u8?Policy=eyJ&Signature=abc&Key-Pair-Id=K123)";
+        assert_eq!(strip_reqwest_url(raw), "error sending request");
+
+        let with_suffix =
+            "error decoding response body for url (https://example.com/a?b=1): unexpected EOF";
+        assert_eq!(
+            strip_reqwest_url(with_suffix),
+            "error decoding response body: unexpected EOF"
         );
     }
 }

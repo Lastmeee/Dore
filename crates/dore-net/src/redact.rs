@@ -16,6 +16,8 @@ const SENSITIVE_QUERY_KEYS: &[&str] = &[
     "secret",
     "api_key",
     "key",
+    "policy",
+    "key-pair-id",
 ];
 
 /// Case-insensitive authorization scheme prefixes whose credentials must be masked in text.

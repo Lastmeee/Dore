@@ -399,3 +399,41 @@ async fn maps_401_403_410_404_and_isolates_circuit_breaker_per_provider() {
         .unwrap();
     assert_eq!(&ym_resp.body[..], b"healthy");
 }
+
+#[tokio::test]
+async fn bypass_circuit_breaker_does_not_open_breaker_on_failures() {
+    let (fail_url, hits) = spawn_test_server(|_idx, mut socket| async move {
+        drain_request_headers(&mut socket).await;
+        write_http_response(&mut socket, "502 Bad Gateway", &[], "cdn error").await;
+    })
+    .await;
+
+    let mut cfg = fast_test_config();
+    cfg.retry.max_retries = 0;
+    cfg.circuit_breaker = CircuitBreakerConfig {
+        failure_threshold: 2,
+        open_cooldown: Duration::from_secs(30),
+    };
+    let client = NetClient::new(cfg).unwrap();
+
+    for _ in 0..4 {
+        let err = client
+            .send_bytes(
+                NetRequest::get(ProviderKind::SoundCloud, &fail_url).bypass_circuit_breaker(),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            ProviderError::ServerError { status: 502, .. }
+        ));
+    }
+
+    assert_eq!(hits.load(Ordering::SeqCst), 4);
+    assert_eq!(
+        client.circuit_state(ProviderKind::SoundCloud),
+        CircuitStateSnapshot::Closed {
+            consecutive_failures: 0
+        }
+    );
+}
