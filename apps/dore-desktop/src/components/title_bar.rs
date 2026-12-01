@@ -2,7 +2,7 @@
 
 use dioxus::desktop::window;
 use dioxus::prelude::*;
-use dore_core::FaultSimulation;
+use dore_core::{FaultSimulation, ServerReachability, ServerStatusSnapshot, UiCommand};
 
 use crate::components::icons::{IconClose, IconMaximize, IconMinimize, IconSearch};
 use crate::state::{AppRoute, UiContext};
@@ -14,7 +14,10 @@ pub fn TitleBar() -> Element {
     let is_mock = app.is_mock_audio;
     let fault_sim = app.fault_simulation;
     drop(app);
-    let safe_mode = ctx.health.read().safe_mode;
+    let health = ctx.health.read().clone();
+    let safe_mode = health.safe_mode;
+    let ym_server = health.yandex_server;
+    let sc_server = health.soundcloud_server;
 
     rsx! {
         header { class: "titlebar",
@@ -38,6 +41,21 @@ pub fn TitleBar() -> Element {
                     onclick: move |_| ctx.navigate(AppRoute::Search),
                     IconSearch { size: 12 }
                     span { "Поиск по ЯМ и SoundCloud" }
+                }
+
+                button {
+                    class: "titlebar-pill server-pill",
+                    title: "Состояние серверов и задержка (нажмите, чтобы открыть настройки и обновить)",
+                    onmousedown: move |e| e.stop_propagation(),
+                    onclick: move |_| {
+                        ctx.dispatch(UiCommand::CheckServerHealth);
+                        ctx.navigate(AppRoute::Settings);
+                    },
+                    span { class: server_dot_class(ym_server.status) }
+                    span { class: "tabular-nums", "ЯМ {format_pill_latency(&ym_server)}" }
+                    span { style: "opacity: 0.35;", "·" }
+                    span { class: server_dot_class(sc_server.status) }
+                    span { class: "tabular-nums", "SC {format_pill_latency(&sc_server)}" }
                 }
 
                 if safe_mode {
@@ -90,5 +108,26 @@ pub fn TitleBar() -> Element {
                 }
             }
         }
+    }
+}
+
+fn server_dot_class(status: ServerReachability) -> &'static str {
+    match status {
+        ServerReachability::Online => "server-dot online",
+        ServerReachability::HighLatency => "server-dot high-latency",
+        ServerReachability::Unreachable => "server-dot unreachable",
+        ServerReachability::Checking => "server-dot checking",
+        ServerReachability::Unknown => "server-dot",
+    }
+}
+
+fn format_pill_latency(snap: &ServerStatusSnapshot) -> String {
+    match snap.status {
+        ServerReachability::Checking => "…".to_owned(),
+        ServerReachability::Unreachable => "off".to_owned(),
+        ServerReachability::Unknown => "—".to_owned(),
+        ServerReachability::Online | ServerReachability::HighLatency => snap
+            .latency_ms
+            .map_or_else(|| "ok".to_owned(), |ms| format!("{ms}ms")),
     }
 }

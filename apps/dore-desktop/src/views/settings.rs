@@ -2,7 +2,9 @@
 //! logs directory launcher, Yandex account logout, and MockCore fault-simulation controls.
 
 use dioxus::prelude::*;
-use dore_core::{AppSettings, AuthStatus, FaultSimulation, UiCommand};
+use dore_core::{
+    AppSettings, AuthStatus, FaultSimulation, ServerReachability, ServerStatusSnapshot, UiCommand,
+};
 use dore_domain::QualityPreference;
 
 use crate::state::{AppRoute, UiContext};
@@ -244,6 +246,46 @@ pub fn SettingsView() -> Element {
                     }
                 }
 
+                // Server Health & Latency
+                section { class: "settings-card",
+                    div { style: "display: flex; align-items: center; justify-content: space-between;",
+                        h3 { style: "margin: 0; font-size: 16px;", "Состояние серверов" }
+                        button {
+                            class: "btn btn-secondary btn-sm",
+                            disabled: health.yandex_server.status == ServerReachability::Checking
+                                || health.soundcloud_server.status == ServerReachability::Checking,
+                            onclick: move |_| ctx.dispatch(UiCommand::CheckServerHealth),
+                            "Проверить сейчас"
+                        }
+                    }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong {
+                                span { class: server_dot_class(health.yandex_server.status), style: "margin-right: 8px;" }
+                                "Яндекс Музыка (api.music.yandex.net)"
+                            }
+                            span { "{describe_server_status(&health.yandex_server, false)}" }
+                        }
+                        span { class: server_badge_class(health.yandex_server.status),
+                            "{format_server_latency(&health.yandex_server)}"
+                        }
+                    }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong {
+                                span { class: server_dot_class(health.soundcloud_server.status), style: "margin-right: 8px;" }
+                                "SoundCloud (api-v2.soundcloud.com)"
+                            }
+                            span { "{describe_server_status(&health.soundcloud_server, true)}" }
+                        }
+                        span { class: server_badge_class(health.soundcloud_server.status),
+                            "{format_server_latency(&health.soundcloud_server)}"
+                        }
+                    }
+                }
+
                 // Visuals & Logs
                 section { class: "settings-card",
                     h3 { style: "margin: 0; font-size: 16px;", "Интерфейс и диагностика" }
@@ -351,5 +393,59 @@ fn open_logs_folder(path: &str) {
     #[cfg(target_os = "linux")]
     {
         let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}
+
+fn server_dot_class(status: ServerReachability) -> &'static str {
+    match status {
+        ServerReachability::Online => "server-dot online",
+        ServerReachability::HighLatency => "server-dot high-latency",
+        ServerReachability::Unreachable => "server-dot unreachable",
+        ServerReachability::Checking => "server-dot checking",
+        ServerReachability::Unknown => "server-dot",
+    }
+}
+
+fn server_badge_class(status: ServerReachability) -> &'static str {
+    match status {
+        ServerReachability::Online => "server-latency-badge online tabular-nums",
+        ServerReachability::HighLatency => "server-latency-badge high-latency tabular-nums",
+        ServerReachability::Unreachable => "server-latency-badge unreachable tabular-nums",
+        ServerReachability::Checking | ServerReachability::Unknown => {
+            "server-latency-badge tabular-nums"
+        }
+    }
+}
+
+fn format_server_latency(snap: &ServerStatusSnapshot) -> String {
+    match snap.status {
+        ServerReachability::Checking => "Проверка…".to_owned(),
+        ServerReachability::Unreachable => "Недоступен".to_owned(),
+        ServerReachability::Unknown => "Не проверялся".to_owned(),
+        ServerReachability::Online | ServerReachability::HighLatency => snap
+            .latency_ms
+            .map_or_else(|| "Онлайн".to_owned(), |ms| format!("{ms} мс")),
+    }
+}
+
+fn describe_server_status(snap: &ServerStatusSnapshot, suggest_vpn: bool) -> String {
+    match snap.status {
+        ServerReachability::Unknown => "Ожидает первой проверки доступности".to_owned(),
+        ServerReachability::Checking => "Измерение задержки (HTTP HEAD)…".to_owned(),
+        ServerReachability::Online => "Сервер отвечает стабильно".to_owned(),
+        ServerReachability::HighLatency => {
+            "Высокая задержка ответа (>= 500 мс) — возможны паузы буферизации".to_owned()
+        }
+        ServerReachability::Unreachable => {
+            let err = snap
+                .error
+                .as_deref()
+                .unwrap_or("нет ответа от сервера");
+            if suggest_vpn {
+                format!("Недоступен: {err}. Проверьте VPN или HTTP(S) прокси")
+            } else {
+                format!("Недоступен: {err}")
+            }
+        }
     }
 }
