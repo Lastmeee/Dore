@@ -1636,14 +1636,16 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: 360px;
+  max-width: min(380px, calc(100vw - 40px));
 }
 
 .toast-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  max-width: 100%;
+  overflow: hidden;
   padding: 10px 14px;
   border-radius: var(--radius-md);
   background: rgba(20, 23, 35, 0.94);
@@ -1651,6 +1653,18 @@ button:disabled {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
   font-size: 12.5px;
   animation: viewFadeIn 220ms var(--ease-dore);
+}
+
+.toast-item span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.4;
+}
+
+.toast-item .icon-btn {
+  flex-shrink: 0;
 }
 
 .toast-item.error {
