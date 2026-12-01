@@ -19,6 +19,26 @@ pub struct SystemTrayHandle {
     _tray: TrayIcon,
 }
 
+/// Maps a [`TrayIconEvent`] received from Dioxus's event loop to a [`TrayAction`].
+pub fn map_tray_icon_event(event: &TrayIconEvent) -> Option<TrayAction> {
+    match event {
+        TrayIconEvent::DoubleClick {
+            button: MouseButton::Left,
+            ..
+        } => Some(TrayAction::ShowWindow),
+        TrayIconEvent::Click {
+            button: MouseButton::Right,
+            button_state: MouseButtonState::Up,
+            position,
+            ..
+        } => Some(TrayAction::ToggleMiniPlayer {
+            x: position.x,
+            y: position.y,
+        }),
+        _ => None,
+    }
+}
+
 /// Creates the system tray icon from a 64x64 RGBA buffer and returns its handle + action channel.
 pub fn init_system_tray(
     rgba_64: &[u8],
@@ -37,27 +57,58 @@ pub fn init_system_tray(
 
     let (tx, rx) = mpsc::unbounded_channel();
 
-    let tx_icon = tx.clone();
-    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| match event {
-        TrayIconEvent::DoubleClick {
+    Some((SystemTrayHandle { _tray: tray }, tx, rx))
+}
+
+#[cfg(test)]
+mod tests {
+    use dioxus::desktop::trayicon::{Rect, TrayIconId};
+
+    use super::*;
+
+    #[test]
+    fn maps_left_double_click_to_show_window() {
+        let rect = Rect::default();
+        let ev = TrayIconEvent::DoubleClick {
+            id: TrayIconId::new("dore"),
+            position: rect.position,
+            rect,
             button: MouseButton::Left,
-            ..
-        } => {
-            let _ = tx_icon.send(TrayAction::ShowWindow);
-        }
-        TrayIconEvent::Click {
+        };
+        assert_eq!(map_tray_icon_event(&ev), Some(TrayAction::ShowWindow));
+    }
+
+    #[test]
+    fn maps_right_click_up_to_toggle_mini_player() {
+        let mut rect = Rect::default();
+        rect.position.x = 1750.0;
+        rect.position.y = 1040.0;
+        let ev = TrayIconEvent::Click {
+            id: TrayIconId::new("dore"),
+            position: rect.position,
+            rect,
             button: MouseButton::Right,
             button_state: MouseButtonState::Up,
-            position,
-            ..
-        } => {
-            let _ = tx_icon.send(TrayAction::ToggleMiniPlayer {
-                x: position.x,
-                y: position.y,
-            });
-        }
-        _ => {}
-    }));
+        };
+        assert_eq!(
+            map_tray_icon_event(&ev),
+            Some(TrayAction::ToggleMiniPlayer {
+                x: 1750.0,
+                y: 1040.0
+            })
+        );
+    }
 
-    Some((SystemTrayHandle { _tray: tray }, tx, rx))
+    #[test]
+    fn ignores_right_click_down() {
+        let rect = Rect::default();
+        let ev = TrayIconEvent::Click {
+            id: TrayIconId::new("dore"),
+            position: rect.position,
+            rect,
+            button: MouseButton::Right,
+            button_state: MouseButtonState::Down,
+        };
+        assert_eq!(map_tray_icon_event(&ev), None);
+    }
 }
