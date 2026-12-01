@@ -387,6 +387,36 @@ pub struct LibraryState {
     pub sync_pending_count: usize,
 }
 
+/// User-configurable keyboard shortcuts stored as layout-independent `KeyboardEvent.code` combos
+/// (e.g. `"Space"`, `"Ctrl+ArrowRight"`, `"KeyM"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotkeySettings {
+    pub play_pause: String,
+    pub next_track: String,
+    pub prev_track: String,
+    pub seek_forward: String,
+    pub seek_backward: String,
+    pub volume_up: String,
+    pub volume_down: String,
+    pub toggle_mute: String,
+}
+
+impl Default for HotkeySettings {
+    fn default() -> Self {
+        Self {
+            play_pause: "Space".to_owned(),
+            next_track: "Ctrl+ArrowRight".to_owned(),
+            prev_track: "Ctrl+ArrowLeft".to_owned(),
+            seek_forward: "ArrowRight".to_owned(),
+            seek_backward: "ArrowLeft".to_owned(),
+            volume_up: "ArrowUp".to_owned(),
+            volume_down: "ArrowDown".to_owned(),
+            toggle_mute: "KeyM".to_owned(),
+        }
+    }
+}
+
 /// User-configurable application settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -407,6 +437,8 @@ pub struct AppSettings {
     pub simplified_visuals: bool,
     /// Minimize to the system tray instead of exiting when closing the window while playing.
     pub minimize_to_tray_on_close: bool,
+    /// Customizable playback & volume keyboard shortcuts.
+    pub hotkeys: HotkeySettings,
     /// Path to the rotating logs directory displayed in Settings.
     pub logs_dir: String,
 }
@@ -422,6 +454,7 @@ impl Default for AppSettings {
             crossfade_ms: 0,
             simplified_visuals: false,
             minimize_to_tray_on_close: true,
+            hotkeys: HotkeySettings::default(),
             logs_dir: default_logs_dir(),
         }
     }
