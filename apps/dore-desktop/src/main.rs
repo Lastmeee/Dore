@@ -10,6 +10,7 @@
 //! and `dore-core::DoreCore` behind the stable [`CoreHandle`] contract.
 
 pub mod components;
+pub mod hotkeys;
 pub mod oauth;
 pub mod state;
 pub mod token_store;
@@ -486,8 +487,75 @@ fn App() -> Element {
     let fullscreen_open = use_signal(|| false);
     let create_playlist_modal = use_signal(|| false);
     let add_to_playlist_track = use_signal(|| None);
+    let mut recording_hotkey = use_signal(|| Option::<hotkeys::HotkeyAction>::None);
     let core_sig = use_signal(|| Arc::clone(&core_handle));
     let oauth_sig = use_signal(|| oauth_bridge);
+
+    // Sync active hotkey bindings & recording state into the WebView global listener
+    let active_hotkeys_memo = use_memo(move || app_sig.read().settings.hotkeys.clone());
+    use_effect(move || {
+        let codes = hotkeys::active_hotkey_codes(&active_hotkeys_memo.read());
+        let recording = recording_hotkey.read().is_some();
+        if let Ok(codes_json) = serde_json::to_string(&codes) {
+            let script = format!(
+                "window.__doreActiveHotkeys = {codes_json}; window.__doreRecordingHotkey = {recording};"
+            );
+            let _ = document::eval(&script);
+        }
+    });
+
+    // Global keyboard shortcut listener (layout-independent KeyboardEvent.code)
+    use_future(move || async move {
+        let mut eval = document::eval(hotkeys::HOTKEY_LISTENER_JS);
+        while let Ok(msg) = eval.recv::<String>().await {
+            if msg == "REC:Escape" {
+                recording_hotkey.set(None);
+                continue;
+            }
+            if let Some(combo) = msg.strip_prefix("REC:") {
+                let rec_opt = *recording_hotkey.read();
+                if let Some(action) = rec_opt {
+                    let mut next = app_sig.read().settings.clone();
+                    hotkeys::assign_hotkey(&mut next.hotkeys, action, combo.to_owned());
+                    let _ = core_sig.read().send(UiCommand::UpdateSettings(next));
+                    recording_hotkey.set(None);
+                }
+                continue;
+            }
+            if let Some(combo) = msg.strip_prefix("ACT:") {
+                let app = app_sig.read().clone();
+                let Some(action) = hotkeys::match_hotkey(combo, &app.settings.hotkeys) else {
+                    continue;
+                };
+                let progress = *progress_sig.read();
+                let dur_ms = progress
+                    .duration_ms
+                    .max(app.current_track.as_ref().map_or(0, |t| t.duration_ms));
+                let pos_ms = progress.position_ms;
+                let cmd = match action {
+                    hotkeys::HotkeyAction::PlayPause => UiCommand::TogglePlayPause,
+                    hotkeys::HotkeyAction::NextTrack => UiCommand::NextTrack,
+                    hotkeys::HotkeyAction::PrevTrack => UiCommand::PreviousTrack,
+                    hotkeys::HotkeyAction::SeekForward => {
+                        let target = pos_ms.saturating_add(5_000).min(dur_ms);
+                        UiCommand::Seek(Duration::from_millis(target))
+                    }
+                    hotkeys::HotkeyAction::SeekBackward => {
+                        let target = pos_ms.saturating_sub(5_000);
+                        UiCommand::Seek(Duration::from_millis(target))
+                    }
+                    hotkeys::HotkeyAction::VolumeUp => {
+                        UiCommand::SetVolume((app.volume + 0.05).clamp(0.0, 1.0))
+                    }
+                    hotkeys::HotkeyAction::VolumeDown => {
+                        UiCommand::SetVolume((app.volume - 0.05).clamp(0.0, 1.0))
+                    }
+                    hotkeys::HotkeyAction::ToggleMute => UiCommand::ToggleMute,
+                };
+                let _ = core_sig.read().send(cmd);
+            }
+        }
+    });
 
     // Initialize OS system tray icon and handle LMB double-click / RMB mini-player / quit actions
     let mini_window_id_ref = services.mini_window_id.clone();
@@ -674,6 +742,7 @@ fn App() -> Element {
         fullscreen_open,
         create_playlist_modal,
         add_to_playlist_track,
+        recording_hotkey,
         core: core_sig,
         oauth: oauth_sig,
     };

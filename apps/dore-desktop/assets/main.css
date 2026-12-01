@@ -445,6 +445,35 @@ button:disabled {
   gap: 8px;
 }
 
+.hotkey-kbd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 112px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.hotkey-kbd-btn:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.hotkey-kbd-btn.recording {
+  border-color: var(--accent);
+  background: rgba(255, 175, 72, 0.16);
+  color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(255, 175, 72, 0.2);
+}
+
 .titlebar-actions {
   display: flex;
   align-items: center;
