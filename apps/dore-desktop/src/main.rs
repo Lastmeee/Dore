@@ -21,8 +21,9 @@ use std::time::Duration;
 
 use dioxus::desktop::{
     Config, LogicalSize, WindowBuilder,
+    tao::dpi::PhysicalPosition,
     tao::event::{Event, WindowEvent},
-    tao::window::Icon,
+    tao::window::{Icon, WindowId},
 };
 use dioxus::prelude::*;
 use dore_audio::AudioEngineConfig;
@@ -48,7 +49,7 @@ use dore_storage::{Storage, StorageConfig};
 use crate::components::{
     AddToPlaylistModal, AmbientBackground, CreatePlaylistModal, FullscreenPlayer, HealthBanner,
     PlayerBar, QueueDrawer, Sidebar, SpectrumTelemetryDriver, TitleBar, ToastStack,
-    render_boundary_fallback,
+    TrayMiniPlayer, TrayMiniPlayerProps, render_boundary_fallback,
 };
 use crate::oauth::OAuthWindowBridge;
 use crate::state::{AppRoute, UiContext};
@@ -66,6 +67,8 @@ struct LaunchServices {
     core: Arc<dyn CoreHandle>,
     live_core: Option<Arc<DoreCore>>,
     oauth: OAuthWindowBridge,
+    mini_window_id: Arc<std::sync::Mutex<Option<WindowId>>>,
+    tray_action_tx: Arc<std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<tray::TrayAction>>>>,
 }
 
 fn main() {
@@ -143,11 +146,17 @@ fn main() {
 
     let visibility_core = Arc::clone(&core_handle);
     let shutdown_live_core = live_core.clone();
+    let mini_window_id: Arc<std::sync::Mutex<Option<WindowId>>> = Arc::new(std::sync::Mutex::new(None));
+    let tray_action_tx: Arc<
+        std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<tray::TrayAction>>>,
+    > = Arc::new(std::sync::Mutex::new(None));
 
     let services = LaunchServices {
         core: core_handle,
         live_core,
         oauth: oauth_bridge,
+        mini_window_id: Arc::clone(&mini_window_id),
+        tray_action_tx: Arc::clone(&tray_action_tx),
     };
 
     let mut window_builder = WindowBuilder::new()
@@ -167,12 +176,36 @@ fn main() {
 
             // Pause 60 Hz spectrum telemetry whenever the main window is minimized.
             if let Event::WindowEvent {
-                event: WindowEvent::Resized(size),
+                window_id,
+                event: ref win_event,
                 ..
-            } = event
+            } = *event
             {
-                let visible = size.width > 0 && size.height > 0;
-                let _ = visibility_core.send(UiCommand::SetWindowVisible(visible));
+                match win_event {
+                    WindowEvent::Resized(size) => {
+                        let is_mini = mini_window_id
+                            .lock()
+                            .ok()
+                            .is_some_and(|g| *g == Some(window_id));
+                        if !is_mini {
+                            let visible = size.width > 0 && size.height > 0;
+                            let _ = visibility_core.send(UiCommand::SetWindowVisible(visible));
+                        }
+                    }
+                    WindowEvent::Focused(false) => {
+                        let is_mini = mini_window_id
+                            .lock()
+                            .ok()
+                            .is_some_and(|g| *g == Some(window_id));
+                        if is_mini
+                            && let Ok(guard) = tray_action_tx.lock()
+                            && let Some(tx) = guard.as_ref()
+                        {
+                            let _ = tx.send(tray::TrayAction::HideMiniPlayer);
+                        }
+                    }
+                    _ => {}
+                }
             }
         });
 
@@ -456,39 +489,111 @@ fn App() -> Element {
     let core_sig = use_signal(|| Arc::clone(&core_handle));
     let oauth_sig = use_signal(|| oauth_bridge);
 
-    // Initialize OS system tray icon and handle double-click LMB / menu actions
+    // Initialize OS system tray icon and handle LMB double-click / RMB mini-player / quit actions
+    let mini_window_id_ref = services.mini_window_id.clone();
+    let tray_action_tx_ref = services.tray_action_tx.clone();
     let tray_rx_slot = use_hook(|| {
         let initialized = tray::init_system_tray(WINDOW_ICON_RGBA);
         match initialized {
-            Some((handle, rx)) => (
-                Some(std::rc::Rc::new(handle)),
-                Arc::new(std::sync::Mutex::new(Some(rx))),
-            ),
-            None => (None, Arc::new(std::sync::Mutex::new(None))),
+            Some((handle, tx, rx)) => {
+                if let Ok(mut guard) = tray_action_tx_ref.lock() {
+                    *guard = Some(tx.clone());
+                }
+                (
+                    Some(std::rc::Rc::new(handle)),
+                    Some(tx),
+                    Arc::new(std::sync::Mutex::new(Some(rx))),
+                )
+            }
+            None => (None, None, Arc::new(std::sync::Mutex::new(None))),
         }
     });
     let _keep_tray_alive = &tray_rx_slot.0;
 
     use_future({
         let core = Arc::clone(&core_handle);
-        let rx_slot = Arc::clone(&tray_rx_slot.1);
+        let tx_opt = tray_rx_slot.1.clone();
+        let rx_slot = Arc::clone(&tray_rx_slot.2);
+        let mini_id_slot = Arc::clone(&mini_window_id_ref);
         move || {
             let core = Arc::clone(&core);
+            let tx_opt = tx_opt.clone();
             let rx_opt = rx_slot.lock().ok().and_then(|mut g| g.take());
+            let mini_id_slot = Arc::clone(&mini_id_slot);
             async move {
                 let Some(mut rx) = rx_opt else {
                     return;
                 };
+                let mut mini_window: Option<std::rc::Rc<dioxus::desktop::DesktopService>> = None;
+
                 while let Some(action) = rx.recv().await {
                     match action {
                         tray::TrayAction::ShowWindow => {
+                            if let Some(mini) = &mini_window {
+                                mini.set_visible(false);
+                            }
                             let win = dioxus::desktop::window();
                             win.set_visible(true);
                             win.set_minimized(false);
                             win.set_focus();
                             let _ = core.send(UiCommand::SetWindowVisible(true));
                         }
+                        tray::TrayAction::HideMiniPlayer => {
+                            if let Some(mini) = &mini_window {
+                                mini.set_visible(false);
+                            }
+                        }
+                        tray::TrayAction::ToggleMiniPlayer { x, y } => {
+                            let main_win = dioxus::desktop::window();
+                            let scale = main_win.scale_factor().max(1.0);
+                            let phys_w = 324.0 * scale;
+                            let phys_h = 196.0 * scale;
+                            let pos_x = (x - phys_w * 0.5).max(12.0).round() as i32;
+                            let pos_y = (y - phys_h - 12.0 * scale).max(12.0).round() as i32;
+                            let target_pos = PhysicalPosition::new(pos_x, pos_y);
+
+                            if let Some(mini) = &mini_window {
+                                if mini.is_visible() {
+                                    mini.set_visible(false);
+                                } else {
+                                    mini.set_outer_position(target_pos);
+                                    mini.set_visible(true);
+                                    mini.set_focus();
+                                }
+                            } else if let Some(tx) = &tx_opt {
+                                let mut wb = WindowBuilder::new()
+                                    .with_title("Dore Mini Player")
+                                    .with_decorations(false)
+                                    .with_resizable(false)
+                                    .with_always_on_top(true)
+                                    .with_inner_size(LogicalSize::new(324.0, 196.0))
+                                    .with_position(target_pos);
+                                #[cfg(target_os = "windows")]
+                                {
+                                    use dioxus::desktop::tao::platform::windows::WindowBuilderExtWindows;
+                                    wb = wb.with_skip_taskbar(true);
+                                }
+                                let cfg = Config::new()
+                                    .with_window(wb)
+                                    .with_background_color((13, 15, 24, 255));
+                                let props = TrayMiniPlayerProps {
+                                    core: Arc::clone(&core),
+                                    tray_tx: tx.clone(),
+                                    main_css: MAIN_CSS,
+                                };
+                                let dom = VirtualDom::new_with_props(TrayMiniPlayer, props);
+                                let created = main_win.new_window(dom, cfg).await;
+                                if let Ok(mut guard) = mini_id_slot.lock() {
+                                    *guard = Some(created.id());
+                                }
+                                created.set_focus();
+                                mini_window = Some(created);
+                            }
+                        }
                         tray::TrayAction::Quit => {
+                            if let Some(mini) = mini_window.take() {
+                                mini.close();
+                            }
                             dioxus::desktop::window().close();
                         }
                     }

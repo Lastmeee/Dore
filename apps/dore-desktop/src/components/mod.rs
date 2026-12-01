@@ -12,6 +12,7 @@ pub mod sidebar;
 pub mod spectrum_canvas;
 pub mod title_bar;
 pub mod track_row;
+pub mod tray_mini_player;
 
 pub use ambient_background::AmbientBackground;
 pub use fullscreen_player::FullscreenPlayer;
@@ -24,3 +25,4 @@ pub use sidebar::Sidebar;
 pub use spectrum_canvas::{SpectrumCanvas, SpectrumSize, SpectrumTelemetryDriver};
 pub use title_bar::TitleBar;
 pub use track_row::{SharedTrackQueue, TrackRow, TrackRowEditActions, VirtualizedTrackList};
+pub use tray_mini_player::{TrayMiniPlayer, TrayMiniPlayerProps};
