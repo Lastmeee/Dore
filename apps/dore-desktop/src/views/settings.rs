@@ -308,6 +308,22 @@ pub fn SettingsView() -> Element {
 
                     div { class: "settings-row",
                         div { class: "settings-label",
+                            strong { "Сворачивать в трей при закрытии во время воспроизведения" }
+                            span { "Если играет трек, крестик скроет окно в системный трей. Двойной клик ЛКМ по иконке в трее откроет Dore." }
+                        }
+                        button {
+                            class: if settings.minimize_to_tray_on_close { "btn btn-primary btn-sm" } else { "btn btn-secondary btn-sm" },
+                            onclick: {
+                                let mut s = settings.clone();
+                                s.minimize_to_tray_on_close = !s.minimize_to_tray_on_close;
+                                move |_| save_settings(s.clone())
+                            },
+                            if settings.minimize_to_tray_on_close { "Включено" } else { "Выключено" }
+                        }
+                    }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
                             strong { "Папка логов и crash-отчётов" }
                             span { style: "font-family: var(--font-mono); font-size: 11.5px;", "{settings.logs_dir}" }
                         }

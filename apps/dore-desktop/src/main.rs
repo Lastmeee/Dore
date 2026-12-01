@@ -13,6 +13,7 @@ pub mod components;
 pub mod oauth;
 pub mod state;
 pub mod token_store;
+pub mod tray;
 pub mod views;
 
 use std::sync::{Arc, RwLock};
@@ -454,6 +455,47 @@ fn App() -> Element {
     let add_to_playlist_track = use_signal(|| None);
     let core_sig = use_signal(|| Arc::clone(&core_handle));
     let oauth_sig = use_signal(|| oauth_bridge);
+
+    // Initialize OS system tray icon and handle double-click LMB / menu actions
+    let tray_rx_slot = use_hook(|| {
+        let initialized = tray::init_system_tray(WINDOW_ICON_RGBA);
+        match initialized {
+            Some((handle, rx)) => (
+                Some(std::rc::Rc::new(handle)),
+                Arc::new(std::sync::Mutex::new(Some(rx))),
+            ),
+            None => (None, Arc::new(std::sync::Mutex::new(None))),
+        }
+    });
+    let _keep_tray_alive = &tray_rx_slot.0;
+
+    use_future({
+        let core = Arc::clone(&core_handle);
+        let rx_slot = Arc::clone(&tray_rx_slot.1);
+        move || {
+            let core = Arc::clone(&core);
+            let rx_opt = rx_slot.lock().ok().and_then(|mut g| g.take());
+            async move {
+                let Some(mut rx) = rx_opt else {
+                    return;
+                };
+                while let Some(action) = rx.recv().await {
+                    match action {
+                        tray::TrayAction::ShowWindow => {
+                            let win = dioxus::desktop::window();
+                            win.set_visible(true);
+                            win.set_minimized(false);
+                            win.set_focus();
+                            let _ = core.send(UiCommand::SetWindowVisible(true));
+                        }
+                        tray::TrayAction::Quit => {
+                            dioxus::desktop::window().close();
+                        }
+                    }
+                }
+            }
+        }
+    });
 
     // Bridge watch channels into isolated Dioxus signals so high-frequency signals stay decoupled.
     use_future({
