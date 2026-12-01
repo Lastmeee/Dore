@@ -135,9 +135,7 @@ impl YandexMusicProvider {
             Err(err) => return Err(self.normalize_http_error(err).await),
         };
 
-        let envelope: YmEnvelope<T> = serde_json::from_slice(&resp.body).map_err(|err| {
-            ProviderError::ApiChanged(format!("ошибка разбора JSON ({context}): {err}"))
-        })?;
+        let envelope: YmEnvelope<T> = parse_envelope_tolerant(&resp.body, context)?;
         envelope.into_result(context)
     }
 
@@ -362,6 +360,20 @@ impl YandexMusicProvider {
     }
 }
 
+/// Parses a Yandex Music JSON envelope via `serde_json::Value` so duplicate object keys
+/// (e.g. duplicate `albums` fields returned by `/search`) are deduplicated (last-wins)
+/// instead of failing with `duplicate field`.
+fn parse_envelope_tolerant<T: DeserializeOwned>(
+    body: &[u8],
+    context: &str,
+) -> Result<YmEnvelope<T>, ProviderError> {
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|err| {
+        ProviderError::ApiChanged(format!("ошибка разбора JSON ({context}): {err}"))
+    })?;
+    serde_json::from_value(value)
+        .map_err(|err| ProviderError::ApiChanged(format!("ошибка разбора JSON ({context}): {err}")))
+}
+
 fn select_classic_download_entry<'a>(
     candidates: &[&'a YmDownloadInfoEntryDto],
     quality: QualityPreference,
@@ -549,7 +561,7 @@ impl MusicProvider for YandexMusicProvider {
             ("text", trimmed),
             ("type", "track"),
             ("page", "0"),
-            ("nococrrect", "false"),
+            ("nocorrect", "false"),
         ]);
 
         let search_dto: YmSearchResultDto = self.send_envelope(req, token, "/search").await?;
