@@ -2,7 +2,9 @@
 
 use dioxus::desktop::window;
 use dioxus::prelude::*;
-use dore_core::{FaultSimulation, ServerReachability, ServerStatusSnapshot, UiCommand};
+use dore_core::{
+    FaultSimulation, PlaybackStatus, ServerReachability, ServerStatusSnapshot, UiCommand,
+};
 
 use crate::components::icons::{IconClose, IconMaximize, IconMinimize, IconSearch};
 use crate::state::{AppRoute, UiContext};
@@ -103,7 +105,22 @@ pub fn TitleBar() -> Element {
                 button {
                     class: "win-btn close",
                     title: "Закрыть",
-                    onclick: move |_| window().close(),
+                    onclick: move |_| {
+                        let should_minimize = {
+                            let app = ctx.app.read();
+                            app.settings.minimize_to_tray_on_close
+                                && matches!(
+                                    app.playback,
+                                    PlaybackStatus::Playing | PlaybackStatus::Buffering
+                                )
+                        };
+                        if should_minimize {
+                            window().set_visible(false);
+                            ctx.dispatch(UiCommand::SetWindowVisible(false));
+                        } else {
+                            window().close();
+                        }
+                    },
                     IconClose {}
                 }
             }

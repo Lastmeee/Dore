@@ -405,6 +405,8 @@ pub struct AppSettings {
     pub crossfade_ms: u32,
     /// Disable heavy blur/glow effects (useful on Linux WebKitGTK or low-power GPUs).
     pub simplified_visuals: bool,
+    /// Minimize to the system tray instead of exiting when closing the window while playing.
+    pub minimize_to_tray_on_close: bool,
     /// Path to the rotating logs directory displayed in Settings.
     pub logs_dir: String,
 }
@@ -419,6 +421,7 @@ impl Default for AppSettings {
             normalization_enabled: true,
             crossfade_ms: 0,
             simplified_visuals: false,
+            minimize_to_tray_on_close: true,
             logs_dir: default_logs_dir(),
         }
     }
