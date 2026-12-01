@@ -336,6 +336,115 @@ button:disabled {
   background: rgba(239, 68, 68, 0.12);
 }
 
+/* ============================================================================
+   Tray Mini-Player Popup
+   ============================================================================ */
+
+.mini-player-root {
+  width: 100vw;
+  height: 100vh;
+  padding: 12px 14px;
+  background: #0d0f18;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  user-select: none;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.mini-player-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mini-player-art {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+
+.mini-player-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mini-player-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.mini-player-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-player-artist {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-player-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mini-player-time {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  min-width: 32px;
+}
+
+.mini-player-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mini-player-transport {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mini-player-vol {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 106px;
+}
+
+.mini-player-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .titlebar-actions {
   display: flex;
   align-items: center;
