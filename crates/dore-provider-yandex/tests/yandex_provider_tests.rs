@@ -580,3 +580,55 @@ async fn rotor_wave_supports_session_protocol_and_station_fallback() {
         .unwrap();
     assert_eq!(station_fb_hits.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn search_tolerates_duplicate_albums_field_and_null_arrays() {
+    let base_url = spawn_ym_mock(|req, mut socket| async move {
+        if req.request_line.starts_with("GET /search?") {
+            assert!(req.request_line.contains("nocorrect=false"));
+            let body = r#"{
+              "result": {
+                "tracks": {
+                  "results": [
+                    {
+                      "id": 1001,
+                      "title": "Duplicate Albums Track",
+                      "durationMs": 180000,
+                      "available": true,
+                      "artists": [{"id": 10, "name": "Artist One"}],
+                      "albums": [{"id": 20, "title": "Old Album"}],
+                      "albums": [{"id": 21, "title": "Final Album", "year": 2026}]
+                    },
+                    {
+                      "id": "1002",
+                      "title": "Null Arrays Track",
+                      "durationMs": 200000,
+                      "available": true,
+                      "disclaimers": null,
+                      "artists": null,
+                      "albums": null
+                    }
+                  ]
+                }
+              }
+            }"#;
+            write_json(&mut socket, "200 OK", body).await;
+        } else {
+            write_json(&mut socket, "404 Not Found", "{}").await;
+        }
+    })
+    .await;
+
+    let provider = build_provider(base_url);
+    let results = provider.search_tracks("test", 10).await.unwrap();
+    assert_eq!(results.len(), 2);
+
+    assert_eq!(results[0].title, "Duplicate Albums Track");
+    let album = results[0].album.as_ref().expect("album should be parsed");
+    assert_eq!(album.title, "Final Album");
+    assert_eq!(album.year, Some(2026));
+
+    assert_eq!(results[1].title, "Null Arrays Track");
+    assert!(results[1].artists.is_empty());
+    assert!(results[1].album.is_none());
+}

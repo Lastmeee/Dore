@@ -11,6 +11,14 @@ use dore_domain::{
 };
 use serde::Deserialize;
 
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// Flexible identifier accepting JSON strings, signed integers, or unsigned integers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 #[serde(untagged)]
@@ -224,7 +232,7 @@ pub(crate) struct YmTrackDto {
     pub available: Option<bool>,
     #[serde(default)]
     pub available_for_premium_users: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub disclaimers: Vec<String>,
     #[serde(default)]
     pub error: Option<String>,
@@ -238,9 +246,9 @@ pub(crate) struct YmTrackDto {
     pub isrc: Option<String>,
     #[serde(default)]
     pub r128: Option<YmR128Dto>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub artists: Vec<YmArtistDto>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub albums: Vec<YmAlbumDto>,
 }
 
@@ -403,7 +411,7 @@ pub(crate) struct YmSearchResultDto {
 
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct YmSearchTracksBlockDto {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub results: Vec<YmTrackDto>,
 }
 
