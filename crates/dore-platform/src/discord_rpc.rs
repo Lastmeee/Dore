@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 /// Default Discord Application ID for Dore Rich Presence (can be overridden in Settings).
-pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1352345678901234567";
+pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1577417163550101605";
 
 const IPC_OP_HANDSHAKE: u32 = 0;
 const IPC_OP_FRAME: u32 = 1;
