@@ -261,3 +261,78 @@ async fn rotates_stale_client_id_cleans_metadata_and_resolves_hls_fmp4_stream() 
     // No extra HTML scrapes occurred across subsequent API calls!
     assert_eq!(scrape_hits.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn resolve_stream_falls_back_to_next_transcoding_when_primary_returns_404() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let origin = format!("http://{addr}");
+
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let (req_line, host) = read_request_line_and_host(&mut socket).await;
+                let dynamic_origin = format!("http://{host}");
+
+                if req_line.starts_with("GET /tracks/555111?") {
+                    let body = format!(
+                        r#"{{
+                          "id": 555111,
+                          "title": "Fallback Track",
+                          "streamable": true,
+                          "policy": "ALLOW",
+                          "media": {{
+                            "transcodings": [
+                              {{
+                                "url": "{dynamic_origin}/media/aac-broken",
+                                "preset": "aac_160k",
+                                "snipped": false,
+                                "format": {{ "protocol": "hls", "mime_type": "audio/mp4; codecs=\"mp4a.40.2\"" }}
+                              }},
+                              {{
+                                "url": "{dynamic_origin}/media/mp3-ok",
+                                "preset": "mp3_0_0",
+                                "snipped": false,
+                                "format": {{ "protocol": "progressive", "mime_type": "audio/mpeg" }}
+                              }}
+                            ]
+                          }}
+                        }}"#
+                    );
+                    write_resp(&mut socket, "200 OK", "application/json", &body).await;
+                } else if req_line.starts_with("GET /media/aac-broken?") {
+                    write_resp(&mut socket, "404 Not Found", "application/json", "{}").await;
+                } else if req_line.starts_with("GET /media/mp3-ok?") {
+                    let body = format!(r#"{{"url":"{dynamic_origin}/cdn/track.mp3"}}"#);
+                    write_resp(&mut socket, "200 OK", "application/json", &body).await;
+                } else {
+                    write_resp(&mut socket, "404 Not Found", "application/json", "{}").await;
+                }
+            });
+        }
+    });
+
+    let net = NetClient::new(NetClientConfig {
+        retry: RetryConfig {
+            max_retries: 0,
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .unwrap();
+
+    let cfg = SoundCloudProviderConfig {
+        web_base_url: origin.clone(),
+        api_base_url: origin.clone(),
+        ..Default::default()
+    };
+    let provider =
+        SoundCloudProvider::with_cached_client_id(net, cfg, Some(VALID_CLIENT_ID.to_owned()));
+
+    let resolved = provider
+        .resolve_stream("555111", QualityPreference::High)
+        .await
+        .unwrap();
+    assert_eq!(resolved.codec, AudioCodec::Mp3);
+    assert!(matches!(resolved.source, StreamSource::Progressive { .. }));
+}

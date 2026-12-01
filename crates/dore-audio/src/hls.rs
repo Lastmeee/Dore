@@ -239,7 +239,10 @@ impl HlsAudioStream {
             }
         };
 
-        let stream_key = format!("hls|{}|{:?}|{:?}", track_uri, resolved.codec, resolved.bitrate_kbps);
+        let stream_key = format!(
+            "hls|{}|{:?}|{:?}",
+            track_uri, resolved.codec, resolved.bitrate_kbps
+        );
         let buffering = Arc::new(AtomicBool::new(false));
         let re_resolve_count = Arc::new(AtomicU64::new(0));
 
@@ -251,6 +254,7 @@ impl HlsAudioStream {
             fallback_container,
             &re_resolver,
             &re_resolve_count,
+            &hooks,
         )?;
 
         let mut hls = Self {
@@ -437,12 +441,7 @@ impl HlsAudioStream {
     }
 
     fn is_aborted(&self) -> bool {
-        self.closed
-            || self
-                .hooks
-                .should_abort
-                .as_ref()
-                .is_some_and(|cb| cb())
+        self.closed || self.hooks.should_abort.as_ref().is_some_and(|cb| cb())
     }
 
     fn load_init_map_bytes(&mut self, init_map: &HlsInitMap) -> Result<Bytes, AudioError> {
@@ -454,15 +453,15 @@ impl HlsAudioStream {
         }
 
         self.set_buffering(true);
-        let bytes = self.fetch_url_with_manifest_refresh(
-            &init_map.url,
-            init_map.byte_range,
-            None,
-        );
+        let bytes = self.fetch_url_with_manifest_refresh(&init_map.url, init_map.byte_range, None);
         self.set_buffering(false);
         let data = bytes?;
-        self.store
-            .put_chunk(&self.stream_key, HLS_INIT_MAP_CHUNK_INDEX, data.clone(), false);
+        self.store.put_chunk(
+            &self.stream_key,
+            HLS_INIT_MAP_CHUNK_INDEX,
+            data.clone(),
+            false,
+        );
         Ok(data)
     }
 
@@ -637,7 +636,8 @@ impl HlsAudioStream {
             .block_on(
                 self.net.send_bytes(
                     NetRequest::get(self.track_uri.provider(), &manifest_url)
-                        .timeout_kind(TimeoutKind::StreamChunk),
+                        .timeout_kind(TimeoutKind::StreamChunk)
+                        .bypass_circuit_breaker(),
                 ),
             )
             .map_err(|err| AudioError::Io(format!("ошибка загрузки HLS-манифеста: {err}")))?;
@@ -676,6 +676,7 @@ impl HlsAudioStream {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fetch_and_parse_manifest(
     net: &NetClient,
     runtime: &Handle,
@@ -684,19 +685,29 @@ fn fetch_and_parse_manifest(
     fallback_container: ContainerHint,
     re_resolver: &Arc<dyn StreamReResolver>,
     re_resolve_count: &Arc<AtomicU64>,
+    hooks: &StreamRuntimeHooks,
 ) -> Result<HlsManifest, AudioError> {
     let mut url = initial_url.to_owned();
     let mut container = fallback_container;
+    let mut re_resolved = false;
+    let max_transient_attempts = 3u32;
 
-    for attempt in 0..2 {
-        let req = NetRequest::get(track_uri.provider(), &url).timeout_kind(TimeoutKind::StreamChunk);
+    for attempt in 0..max_transient_attempts {
+        if hooks.should_abort.as_ref().is_some_and(|cb| cb()) {
+            return Err(AudioError::Io("загрузка HLS-манифеста отменена".to_owned()));
+        }
+
+        let req = NetRequest::get(track_uri.provider(), &url)
+            .timeout_kind(TimeoutKind::StreamChunk)
+            .bypass_circuit_breaker();
         match runtime.block_on(net.send_bytes(req)) {
             Ok(resp) => {
                 let text = String::from_utf8_lossy(&resp.body);
                 return parse_hls_playlist(&text, &url, container)
                     .map_err(|err| AudioError::ProbeFailed(err.to_string()));
             }
-            Err(ProviderError::StreamExpired) if attempt == 0 => {
+            Err(ProviderError::StreamExpired) if !re_resolved => {
+                re_resolved = true;
                 let fresh = runtime
                     .block_on(re_resolver.re_resolve(track_uri))
                     .map_err(|err| AudioError::Io(err.to_string()))?;
@@ -712,6 +723,19 @@ fn fetch_and_parse_manifest(
                 }
                 return Err(AudioError::Io("перерезолв вернул не-HLS поток".to_owned()));
             }
+            Err(err) if is_transient_stream_error(&err) && attempt + 1 < max_transient_attempts => {
+                let backoff = Duration::from_millis(300).saturating_mul(1u32 << attempt);
+                let wake_at = Instant::now() + backoff;
+                while Instant::now() < wake_at {
+                    if hooks.should_abort.as_ref().is_some_and(|cb| cb()) {
+                        return Err(AudioError::Io("загрузка HLS-манифеста отменена".to_owned()));
+                    }
+                    let step = wake_at
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_millis(50));
+                    std::thread::sleep(step);
+                }
+            }
             Err(err) => {
                 return Err(AudioError::Io(format!(
                     "ошибка загрузки HLS-манифеста: {err}"
@@ -720,7 +744,9 @@ fn fetch_and_parse_manifest(
         }
     }
 
-    Err(AudioError::Io("не удалось загрузить HLS-манифест".to_owned()))
+    Err(AudioError::Io(
+        "не удалось загрузить HLS-манифест".to_owned(),
+    ))
 }
 
 fn build_hls_request(
@@ -728,7 +754,9 @@ fn build_hls_request(
     url: &str,
     byte_range: Option<HlsByteRange>,
 ) -> NetRequest {
-    let mut req = NetRequest::get(provider, url).timeout_kind(TimeoutKind::StreamChunk);
+    let mut req = NetRequest::get(provider, url)
+        .timeout_kind(TimeoutKind::StreamChunk)
+        .bypass_circuit_breaker();
     if let Some(br) = byte_range {
         let start = br.offset.unwrap_or(0);
         let end = start.saturating_add(br.length).saturating_sub(1);
