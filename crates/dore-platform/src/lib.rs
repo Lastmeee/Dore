@@ -5,6 +5,7 @@
 // documented OS handle interop if ever required, per architecture section 2.1.
 
 pub mod crash;
+pub mod discord_rpc;
 pub mod keyring_store;
 pub mod logging;
 pub mod media_controls;
@@ -16,11 +17,14 @@ pub use crash::{
     SAFE_MODE_CRASH_THRESHOLD, StartupCrashState, StartupCrashTracker, StartupReport,
     find_latest_crash_report, write_crash_report,
 };
+pub use discord_rpc::{DEFAULT_DISCORD_CLIENT_ID, DiscordActivity, DiscordRpcHandle};
 pub use keyring_store::{
     CLI_KEYRING_SERVICE, CredentialStore, DESKTOP_KEYRING_SERVICE, TokenSaveOutcome,
     YANDEX_TOKEN_ACCOUNT,
 };
-pub use logging::{LOG_FILE_PREFIX, LOG_RETENTION_DAYS, LoggingGuard, init_rotating_logging, prune_expired_logs};
+pub use logging::{
+    LOG_FILE_PREFIX, LOG_RETENTION_DAYS, LoggingGuard, init_rotating_logging, prune_expired_logs,
+};
 pub use media_controls::{
     MediaControlCommand, MediaPlaybackState, MediaTrackMetadata, PlatformMediaControls,
 };
