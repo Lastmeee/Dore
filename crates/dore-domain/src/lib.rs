@@ -13,13 +13,16 @@ pub mod wave;
 
 pub use error::{ProviderError, UnavailableReason};
 pub use models::{
-    AccountInfo, Album, Artist, LikedSyncSnapshot, LikedTrackEntry, Loudness, Playlist,
-    PlaylistDiff, PlaylistDiffOp, PlaylistItem, PlaylistOrigin, PlaylistSummary, PlaylistTrackRef,
-    QualityPreference, RemotePlaylistFull, RemotePlaylistSummary, TrackAvailability, UnifiedTrack,
+    AccountInfo, Album, Artist, ImportedPlaylist, LikedSyncSnapshot, LikedTrackEntry, Loudness,
+    Playlist, PlaylistDiff, PlaylistDiffOp, PlaylistItem, PlaylistOrigin, PlaylistSummary,
+    PlaylistTrackRef, QualityPreference, RemotePlaylistFull, RemotePlaylistSummary,
+    TrackAvailability, UnifiedTrack,
 };
 pub use secret::{REDACTED_PLACEHOLDER, SecretToken, SecretTokenError};
 pub use stream::{AudioCodec, ContainerHint, ResolvedStream, StreamEncryption, StreamSource};
-pub use traits::{AuthProvider, MusicProvider, RadioWaveProvider, UserLibraryProvider};
+pub use traits::{
+    AuthProvider, MusicProvider, PlaylistImportProvider, RadioWaveProvider, UserLibraryProvider,
+};
 pub use uri::{DORE_URI_SCHEME, ProviderKind, TrackUri, TrackUriError};
 pub use wave::{
     WaveBatch, WaveFeedbackEvent, WaveFeedbackKind, WaveSeed, WaveSession, WaveSettings,

@@ -203,6 +203,13 @@ pub enum UiCommand {
         /// Number of tracks to generate (clamped to `100..=5000`).
         count: usize,
     },
+    /// Imports a public or shared playlist by URL from Yandex Music or SoundCloud into a new hybrid playlist.
+    ImportPlaylistByUrl {
+        /// Playlist URL pasted by the user.
+        url: String,
+        /// Optional custom title overriding the remote playlist title.
+        custom_title: Option<String>,
+    },
 
     // --- Settings, Lifecycle & Diagnostics ---
     /// Persists updated user settings.
@@ -385,6 +392,34 @@ pub struct LibraryState {
     pub recent_tracks: Vec<UnifiedTrack>,
     /// Number of unsent local mutations queued in outbox.
     pub sync_pending_count: usize,
+    /// Status of importing a playlist by URL.
+    pub playlist_import_status: LoadStatus,
+}
+
+/// Detects whether `raw_url` points to a Yandex Music or SoundCloud playlist URL.
+#[must_use]
+pub fn detect_playlist_url_provider(raw_url: &str) -> Option<ProviderKind> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else {
+        format!("https://{trimmed}")
+    };
+    let parsed = url::Url::parse(&with_scheme).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host.starts_with("music.yandex.") || host.starts_with("www.music.yandex.") {
+        Some(ProviderKind::Yandex)
+    } else if matches!(
+        host.as_str(),
+        "soundcloud.com" | "www.soundcloud.com" | "m.soundcloud.com" | "on.soundcloud.com"
+    ) {
+        Some(ProviderKind::SoundCloud)
+    } else {
+        None
+    }
 }
 
 /// User-configurable keyboard shortcuts stored as layout-independent `KeyboardEvent.code` combos

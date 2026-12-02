@@ -18,7 +18,7 @@ pub use contract::{
     FaultSimulation, HotkeySettings, LibraryState, LoadStatus, PlaybackProgress, PlaybackStatus,
     ProviderHealth, QueueMode, QueueState, RepeatMode, SPECTRUM_BAND_COUNT, SearchState,
     ServerReachability, ServerStatusSnapshot, ServiceHealth, SpectrumBins, SubsystemHealth,
-    ToastKind, ToastMessage, UiCommand, WaveState, default_logs_dir,
+    ToastKind, ToastMessage, UiCommand, WaveState, default_logs_dir, detect_playlist_url_provider,
 };
 pub use mock::{MockCore, MockCoreProviders, TokenPersistence};
 pub use queue::{

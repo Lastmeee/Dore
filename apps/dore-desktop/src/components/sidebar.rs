@@ -5,7 +5,8 @@ use dore_core::AuthStatus;
 use dore_domain::PlaylistOrigin;
 
 use crate::components::icons::{
-    IconCloud, IconHeart, IconHome, IconLayers, IconLibrary, IconPlus, IconSearch, IconSettings,
+    IconCloud, IconHeart, IconHome, IconLayers, IconLibrary, IconLink, IconPlus, IconSearch,
+    IconSettings,
 };
 use crate::state::{AppRoute, UiContext};
 
@@ -50,12 +51,21 @@ pub fn Sidebar() -> Element {
 
             div { class: "sidebar-section-header",
                 span { "Плейлисты" }
-                button {
-                    class: "icon-btn",
-                    style: "width: 24px; height: 24px;",
-                    title: "Создать гибридный плейлист",
-                    onclick: move |_| ctx.create_playlist_modal.set(true),
-                    IconPlus { size: 14 }
+                div { style: "display: flex; align-items: center; gap: 4px;",
+                    button {
+                        class: "icon-btn",
+                        style: "width: 24px; height: 24px;",
+                        title: "Импортировать плейлист по ссылке",
+                        onclick: move |_| ctx.import_playlist_modal.set(true),
+                        IconLink { size: 13 }
+                    }
+                    button {
+                        class: "icon-btn",
+                        style: "width: 24px; height: 24px;",
+                        title: "Создать гибридный плейлист",
+                        onclick: move |_| ctx.create_playlist_modal.set(true),
+                        IconPlus { size: 14 }
+                    }
                 }
             }
 

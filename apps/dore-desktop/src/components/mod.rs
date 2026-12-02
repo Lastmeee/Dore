@@ -19,7 +19,10 @@ pub use ambient_background::AmbientBackground;
 pub use equalizer_panel::{EqualizerModal, EqualizerPanel};
 pub use fullscreen_player::FullscreenPlayer;
 pub use health_banner::HealthBanner;
-pub use modals::{AddToPlaylistModal, CreatePlaylistModal, ToastStack, render_boundary_fallback};
+pub use modals::{
+    AddToPlaylistModal, CreatePlaylistModal, ImportPlaylistModal, ToastStack,
+    render_boundary_fallback,
+};
 pub use my_wave_hero::MyWaveHeroButton;
 pub use player_bar::{IsolatedSeekBar, PlayerBar};
 pub use queue_drawer::QueueDrawer;

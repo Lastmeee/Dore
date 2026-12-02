@@ -6,16 +6,62 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use chrono::Utc;
 use dore_domain::{
-    MusicProvider, ProviderError, ProviderKind, QualityPreference, ResolvedStream, StreamSource,
-    UnifiedTrack,
+    ImportedPlaylist, MusicProvider, PlaylistImportProvider, ProviderError, ProviderKind,
+    QualityPreference, ResolvedStream, StreamSource, UnifiedTrack,
 };
 use dore_net::{NetClient, NetRequest, NetResponse};
 use serde::de::DeserializeOwned;
 
 use crate::client_id::ClientIdManager;
 use crate::config::SoundCloudProviderConfig;
-use crate::dto::{ScSearchResponseDto, ScStreamUrlDto, ScTrackDto, rank_supported_transcodings};
+use crate::dto::{
+    ScResolvePlaylistDto, ScResolvedSlot, ScSearchResponseDto, ScStreamUrlDto, ScTrackDto,
+    rank_supported_transcodings,
+};
 use crate::hls::{ParsedHlsManifest, parse_hls_media_playlist};
+use crate::metadata::upgrade_soundcloud_artwork_url;
+
+/// Normalizes a SoundCloud playlist URL (`https://soundcloud.com/{user}/sets/{slug}` or
+/// `https://on.soundcloud.com/{code}`), stripping tracking query params while preserving secret tokens.
+#[must_use]
+pub fn parse_soundcloud_playlist_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else {
+        format!("https://{trimmed}")
+    };
+    let parsed = url::Url::parse(&with_scheme).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let segments: Vec<&str> = parsed
+        .path_segments()?
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    if host == "on.soundcloud.com" {
+        let code = segments.first()?;
+        if segments.len() == 1 && !code.is_empty() {
+            return Some(format!("https://on.soundcloud.com/{code}"));
+        }
+        return None;
+    }
+
+    if !matches!(
+        host.as_str(),
+        "soundcloud.com" | "www.soundcloud.com" | "m.soundcloud.com"
+    ) {
+        return None;
+    }
+
+    let sets_pos = segments.iter().position(|&s| s == "sets")?;
+    if sets_pos == 0 || sets_pos + 1 >= segments.len() {
+        return None;
+    }
+    Some(format!("https://soundcloud.com/{}", segments.join("/")))
+}
 
 /// SoundCloud catalog & stream provider (no user login; local-first library in Dore).
 #[derive(Debug, Clone)]
@@ -309,5 +355,148 @@ impl MusicProvider for SoundCloudProvider {
         Err(last_err.unwrap_or(ProviderError::Unavailable(
             dore_domain::UnavailableReason::Removed,
         )))
+    }
+}
+
+#[async_trait]
+impl PlaylistImportProvider for SoundCloudProvider {
+    async fn fetch_playlist_by_url(&self, url: &str) -> Result<ImportedPlaylist, ProviderError> {
+        let canonical_url = parse_soundcloud_playlist_url(url).ok_or_else(|| {
+            ProviderError::ApiChanged("Некорректная ссылка на плейлист SoundCloud".to_owned())
+        })?;
+
+        let dto: ScResolvePlaylistDto = self
+            .send_json_with_client_id("resolve", |client_id| {
+                NetRequest::get(ProviderKind::SoundCloud, self.api_endpoint("/resolve"))
+                    .query([("url", canonical_url.as_str()), ("client_id", client_id)])
+            })
+            .await?;
+
+        if dto.kind.as_deref() == Some("track") {
+            return Err(ProviderError::ApiChanged(
+                "Ссылка ведёт на отдельный трек, а не на плейлист SoundCloud".to_owned(),
+            ));
+        }
+        if dto.kind.as_deref() != Some("playlist") && dto.tracks.is_empty() {
+            return Err(ProviderError::NotFound);
+        }
+
+        let mut resolved_slots: Vec<Option<UnifiedTrack>> = Vec::with_capacity(dto.tracks.len());
+        let mut stub_ids: Vec<(usize, String)> = Vec::new();
+
+        for (idx, slot_dto) in dto.tracks.into_iter().enumerate() {
+            match slot_dto.into_slot() {
+                Some(ScResolvedSlot::Full(track)) => resolved_slots.push(Some(*track)),
+                Some(ScResolvedSlot::StubId(id)) => {
+                    resolved_slots.push(None);
+                    stub_ids.push((idx, id));
+                }
+                None => resolved_slots.push(None),
+            }
+        }
+
+        if !stub_ids.is_empty() {
+            let ids_only: Vec<String> = stub_ids.iter().map(|(_, id)| id.clone()).collect();
+            let hydrated = self.get_tracks(&ids_only).await?;
+            let mut by_id: HashMap<String, UnifiedTrack> = hydrated
+                .into_iter()
+                .map(|t| (t.native_id().to_owned(), t))
+                .collect();
+
+            for (slot_idx, id) in stub_ids {
+                if let Some(track) = by_id.remove(&id)
+                    && let Some(slot_ref) = resolved_slots.get_mut(slot_idx)
+                {
+                    *slot_ref = Some(track);
+                }
+            }
+        }
+
+        let tracks: Vec<UnifiedTrack> = resolved_slots.into_iter().flatten().collect();
+        let cover_url = dto
+            .artwork_url
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(upgrade_soundcloud_artwork_url)
+            .or_else(|| tracks.first().and_then(|t| t.artwork_url.clone()));
+
+        let title = dto
+            .title
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "Плейлист SoundCloud".to_owned());
+
+        let description = dto
+            .description
+            .map(|d| d.trim().to_owned())
+            .filter(|d| !d.is_empty());
+
+        Ok(ImportedPlaylist {
+            source_provider: ProviderKind::SoundCloud,
+            source_url: canonical_url,
+            title,
+            description,
+            cover_url,
+            tracks,
+        })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_soundcloud_playlist_urls() {
+        assert_eq!(
+            parse_soundcloud_playlist_url(
+                "https://soundcloud.com/user-1/sets/night-drive?si=abc123"
+            ),
+            Some("https://soundcloud.com/user-1/sets/night-drive".to_owned())
+        );
+        assert_eq!(
+            parse_soundcloud_playlist_url(
+                "https://m.soundcloud.com/user-1/sets/secret-mix/s-XYZ99"
+            ),
+            Some("https://soundcloud.com/user-1/sets/secret-mix/s-XYZ99".to_owned())
+        );
+        assert_eq!(
+            parse_soundcloud_playlist_url("https://on.soundcloud.com/9AbCdEf"),
+            Some("https://on.soundcloud.com/9AbCdEf".to_owned())
+        );
+        assert_eq!(
+            parse_soundcloud_playlist_url("https://soundcloud.com/artist/single-track"),
+            None
+        );
+        assert_eq!(
+            parse_soundcloud_playlist_url("https://music.yandex.ru/users/a/playlists/1"),
+            None
+        );
+    }
+
+    #[test]
+    fn resolve_playlist_dto_distinguishes_full_and_stub_tracks() {
+        let json = r#"{
+            "kind": "playlist",
+            "title": "Test Set",
+            "artwork_url": "https://i1.sndcdn.com/artworks-0001-large.jpg",
+            "tracks": [
+                {
+                    "id": 101,
+                    "title": "Full Track",
+                    "duration": 180000,
+                    "user": { "username": "ArtistA" },
+                    "media": { "transcodings": [] }
+                },
+                { "id": 202 }
+            ]
+        }"#;
+        let parsed: ScResolvePlaylistDto = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.kind.as_deref(), Some("playlist"));
+        assert_eq!(parsed.tracks.len(), 2);
+        let mut iter = parsed.tracks.into_iter();
+        assert!(matches!(iter.next().unwrap().into_slot(), Some(ScResolvedSlot::Full(_))));
+        assert!(matches!(iter.next().unwrap().into_slot(), Some(ScResolvedSlot::StubId(id)) if id == "202"));
     }
 }

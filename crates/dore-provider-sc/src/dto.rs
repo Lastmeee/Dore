@@ -121,6 +121,84 @@ pub(crate) struct ScTrackDto {
     pub media: Option<ScMediaDto>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ScPlaylistTrackSlotDto {
+    #[serde(default)]
+    pub id: Option<ScFlexId>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub duration: Option<u64>,
+    #[serde(default)]
+    pub full_duration: Option<u64>,
+    #[serde(default)]
+    pub artwork_url: Option<String>,
+    #[serde(default)]
+    pub streamable: Option<bool>,
+    #[serde(default)]
+    pub policy: Option<String>,
+    #[serde(default)]
+    pub playback_count: Option<u64>,
+    #[serde(default)]
+    pub likes_count: Option<u64>,
+    #[serde(default)]
+    pub user: Option<ScUserDto>,
+    #[serde(default)]
+    pub publisher_metadata: Option<ScPublisherMetadataDto>,
+    #[serde(default)]
+    pub media: Option<ScMediaDto>,
+}
+
+pub(crate) enum ScResolvedSlot {
+    Full(Box<UnifiedTrack>),
+    StubId(String),
+}
+
+impl ScPlaylistTrackSlotDto {
+    pub(crate) fn into_slot(self) -> Option<ScResolvedSlot> {
+        let has_full_payload = self
+            .title
+            .as_deref()
+            .is_some_and(|t| !t.trim().is_empty())
+            && self.media.is_some();
+        if has_full_payload {
+            let full = ScTrackDto {
+                id: self.id,
+                title: self.title,
+                duration: self.duration,
+                full_duration: self.full_duration,
+                artwork_url: self.artwork_url,
+                streamable: self.streamable,
+                policy: self.policy,
+                playback_count: self.playback_count,
+                likes_count: self.likes_count,
+                user: self.user,
+                publisher_metadata: self.publisher_metadata,
+                media: self.media,
+            };
+            full.into_unified_track().map(|t| ScResolvedSlot::Full(Box::new(t)))
+        } else {
+            self.id
+                .and_then(ScFlexId::into_non_empty_string)
+                .map(ScResolvedSlot::StubId)
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ScResolvePlaylistDto {
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub artwork_url: Option<String>,
+    #[serde(default)]
+    pub tracks: Vec<ScPlaylistTrackSlotDto>,
+}
+
 /// Priority tiers mandated by architecture section 10.4 (`1` is highest priority):
 /// 1. HLS AAC-LC -> 2. HLS MP3 -> 3. Progressive MP3 -> 4. HLS Opus
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

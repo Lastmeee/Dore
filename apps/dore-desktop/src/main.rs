@@ -34,7 +34,8 @@ use dore_core::{
     SoundCloudClientIdInvalidator, ToastKind, TokenPersistence, UiCommand,
 };
 use dore_domain::{
-    AuthProvider, MusicProvider, RadioWaveProvider, SecretToken, UserLibraryProvider,
+    AuthProvider, MusicProvider, PlaylistImportProvider, RadioWaveProvider, SecretToken,
+    UserLibraryProvider,
 };
 use dore_net::{NetClient, NetClientConfig};
 use dore_platform::{
@@ -49,8 +50,8 @@ use dore_storage::{Storage, StorageConfig};
 
 use crate::components::{
     AddToPlaylistModal, AmbientBackground, CreatePlaylistModal, EqualizerModal, FullscreenPlayer,
-    HealthBanner, PlayerBar, QueueDrawer, Sidebar, SpectrumTelemetryDriver, TitleBar, ToastStack,
-    TrayMiniPlayer, TrayMiniPlayerProps, render_boundary_fallback,
+    HealthBanner, ImportPlaylistModal, PlayerBar, QueueDrawer, Sidebar, SpectrumTelemetryDriver,
+    TitleBar, ToastStack, TrayMiniPlayer, TrayMiniPlayerProps, render_boundary_fallback,
 };
 use crate::oauth::OAuthWindowBridge;
 use crate::state::{AppRoute, UiContext};
@@ -400,8 +401,10 @@ fn build_provider_bundle(
         yandex_music: Some(yandex.clone() as Arc<dyn MusicProvider>),
         yandex_auth: Some(yandex.clone() as Arc<dyn AuthProvider>),
         yandex_library: Some(yandex.clone() as Arc<dyn UserLibraryProvider>),
-        yandex_wave: Some(yandex as Arc<dyn RadioWaveProvider>),
-        soundcloud: Some(soundcloud_arc as Arc<dyn MusicProvider>),
+        yandex_wave: Some(yandex.clone() as Arc<dyn RadioWaveProvider>),
+        soundcloud: Some(soundcloud_arc.clone() as Arc<dyn MusicProvider>),
+        yandex_playlist_import: Some(yandex as Arc<dyn PlaylistImportProvider>),
+        sc_playlist_import: Some(soundcloud_arc as Arc<dyn PlaylistImportProvider>),
         search,
     };
     Ok((bundle, soundcloud))
@@ -487,6 +490,7 @@ fn App() -> Element {
     let fullscreen_open = use_signal(|| false);
     let create_playlist_modal = use_signal(|| false);
     let eq_modal_open = use_signal(|| false);
+    let import_playlist_modal = use_signal(|| false);
     let add_to_playlist_track = use_signal(|| None);
     let mut recording_hotkey = use_signal(|| Option::<hotkeys::HotkeyAction>::None);
     let core_sig = use_signal(|| Arc::clone(&core_handle));
@@ -795,6 +799,7 @@ fn App() -> Element {
         fullscreen_open,
         create_playlist_modal,
         eq_modal_open,
+        import_playlist_modal,
         add_to_playlist_track,
         recording_hotkey,
         core: core_sig,
@@ -844,6 +849,7 @@ fn App() -> Element {
             FullscreenPlayer {}
             CreatePlaylistModal {}
             EqualizerModal {}
+            ImportPlaylistModal {}
             AddToPlaylistModal {}
             ToastStack {}
         }

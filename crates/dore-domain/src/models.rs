@@ -313,6 +313,23 @@ pub struct RemotePlaylistFull {
     pub tracks: Vec<UnifiedTrack>,
 }
 
+/// Public or shared playlist imported by URL from a provider (Yandex Music / SoundCloud).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedPlaylist {
+    /// Source provider that owns the playlist URL.
+    pub source_provider: ProviderKind,
+    /// Canonical or original playlist URL.
+    pub source_url: String,
+    /// Playlist title.
+    pub title: String,
+    /// Optional description.
+    pub description: Option<String>,
+    /// Optional cover artwork URL.
+    pub cover_url: Option<String>,
+    /// Ordered resolved tracks in the playlist.
+    pub tracks: Vec<UnifiedTrack>,
+}
+
 /// Reference to a provider track inside a [`PlaylistDiff`] mutation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaylistTrackRef {

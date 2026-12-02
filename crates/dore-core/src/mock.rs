@@ -593,6 +593,30 @@ impl MockCoreActor {
             UiCommand::GenerateStressPlaylist { count } => {
                 self.cmd_generate_stress_playlist(count);
             }
+            UiCommand::ImportPlaylistByUrl { url, custom_title } => {
+                let provider = crate::contract::detect_playlist_url_provider(&url);
+                if provider.is_none() {
+                    self.app.library.playlist_import_status = LoadStatus::Error(
+                        "Поддерживаются ссылки на плейлисты Яндекс Музыки и SoundCloud".to_owned(),
+                    );
+                    self.push_toast(
+                        ToastKind::Error,
+                        "Поддерживаются ссылки на плейлисты Яндекс Музыки и SoundCloud",
+                    );
+                } else {
+                    let title = custom_title
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Импортированный плейлист (Mock)");
+                    self.cmd_create_hybrid_playlist(
+                        title.to_owned(),
+                        Some(format!("Источник: {}", url.trim())),
+                    );
+                    self.app.library.playlist_import_status = LoadStatus::Ready;
+                }
+                self.publish_app();
+            }
             UiCommand::UpdateSettings(settings) => {
                 self.app.settings = settings;
                 self.push_toast(ToastKind::Success, "Настройки сохранены");
