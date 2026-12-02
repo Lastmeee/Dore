@@ -1,13 +1,15 @@
 <div align="center">
   <img src="apps/dore-desktop/assets/icon.png" alt="Dore" width="112" height="112" />
   <h1>Dore</h1>
-  <p><strong>Нативный десктопный музыкальный плеер-агрегатор для Яндекс Музыки и SoundCloud на Rust</strong></p>
+  <p><strong>Нативный музыкальный плеер-агрегатор для Яндекс Музыки и SoundCloud на Rust (Windows, Linux, Android)</strong></p>
 
   <p>
     <a href="https://github.com/Lastmeee/dore/releases/latest">
       <img src="https://img.shields.io/github/v/release/Lastmeee/dore?style=flat-square&color=ffcf4d&label=Release" alt="Release" />
     </a>
-    <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078d4?style=flat-square&logo=windows" alt="Windows x64" />
+    <img src="https://img.shields.io/badge/Windows-x64-0078d4?style=flat-square&logo=windows" alt="Windows x64" />
+    <img src="https://img.shields.io/badge/Linux-X11%20%2F%20Wayland-fcc624?style=flat-square&logo=linux&logoColor=black" alt="Linux" />
+    <img src="https://img.shields.io/badge/Android-arm64-3ddc84?style=flat-square&logo=android&logoColor=black" alt="Android arm64" />
     <img src="https://img.shields.io/badge/Built%20with-Rust%20%2B%20Dioxus-f74c00?style=flat-square&logo=rust" alt="Rust + Dioxus" />
     <a href="#лицензия">
       <img src="https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-22c55e?style=flat-square" alt="License" />
@@ -33,17 +35,81 @@
 
 ---
 
-## Установка (Windows x64)
+## Установка и запуск
+
+### Windows (x64)
 
 Скачайте установщик на странице [**Releases**](https://github.com/Lastmeee/dore/releases/latest):
 
 | Файл | Описание |
 | --- | --- |
-| **`DoreDesktop_0.1.0_x64-setup.exe`** | **Рекомендуемый** установщик (NSIS). Ставится в профиль пользователя, автоматически доустанавливает WebView2 при необходимости. |
-| **`DoreDesktop_0.1.0_x64.msi`** | Установщик MSI (WiX) для системной установки. |
+| **`DoreDesktop_1.0.0_x64-setup.exe`** | **Рекомендуемый** установщик (NSIS). Ставится в профиль пользователя, автоматически доустанавливает WebView2 при необходимости. |
+| **`DoreDesktop_1.0.0_x64.msi`** | Установщик MSI (WiX) для системной установки. |
 
 > [!NOTE]
 > Исполняемый файл собран со статическим CRT (`+crt-static`), статическим `libopus` и встроенным `SQLite` — **установка Visual C++ Redistributable не требуется**.
+
+### Linux (X11 / Wayland)
+
+1. Установите системные зависимости для вашего дистрибутива:
+
+   - **Ubuntu / Debian (24.04+):**
+     ```bash
+     sudo apt-get update && sudo apt-get install -y \
+       libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+       libxdo-dev libasound2-dev libdbus-1-dev libssl-dev \
+       pkg-config cmake libopus-dev
+     ```
+   - **Arch Linux:**
+     ```bash
+     sudo pacman -S --needed webkit2gtk-4.1 gtk3 libayatana-appindicator xdotool alsa-lib dbus openssl cmake opus pkgconf
+     ```
+   - **Fedora:**
+     ```bash
+     sudo dnf install webkit2gtk4.1-devel gtk3-devel libayatana-appindicator-gtk3-devel libxdo-devel alsa-lib-devel dbus-devel openssl-devel cmake opus-devel pkgconf-pkg-config
+     ```
+
+2. Соберите и запустите приложение из исходников (или соберите `.deb`-пакет):
+
+   ```bash
+   # Запуск из исходников
+   cargo run -p dore-desktop
+
+   # Режим разработки (hot-reload, требует dioxus-cli)
+   dx serve --desktop -p dore-desktop
+
+   # Сборка релизного .deb-пакета
+   dx bundle --desktop --release -p dore-desktop --package-types deb
+   ```
+
+> [!TIP]
+> Если на Wayland с проприетарными драйверами NVIDIA наблюдается чёрное окно или артефакты рендера, запускайте приложение с переменной `WEBKIT_DISABLE_DMABUF_RENDERER=1` (например, `WEBKIT_DISABLE_DMABUF_RENDERER=1 dore-desktop` или `WEBKIT_DISABLE_DMABUF_RENDERER=1 cargo run -p dore-desktop`). Подробнее о трее, MPRIS2 и Discord Rich Presence — в [docs/linux.md](docs/linux.md).
+
+### Android (arm64)
+
+#### Установка готового APK (без ПК)
+1. Скачайте **`DoreMobile_1.0.0_arm64.apk`** на странице [**Releases**](https://github.com/Lastmeee/dore/releases/latest) прямо на телефон.
+2. Откройте скачанный файл и разрешите установку из неизвестных источников для браузера или файлового менеджера.
+3. Если появится предупреждение Google Play Защиты, нажмите **«Подробнее» → «Всё равно установить»** (приложение подписано тестовым ключом, так как не публикуется в Google Play).
+
+#### Предпросмотр мобильного интерфейса на ПК (`412×915`)
+```bash
+cargo run -p dore-mobile
+```
+
+#### Сборка и запуск из исходников на Android (`aarch64-linux-android`)
+Требуются JDK 17+, Android SDK, **Android NDK r27+** (`ANDROID_HOME`, `ANDROID_NDK_HOME`) и `dioxus-cli` (`dx`):
+```bash
+rustup target add aarch64-linux-android
+cd apps/dore-mobile
+
+# Собрать установочный APK
+dx bundle --android --target aarch64-linux-android --package-types apk --release
+
+# Или запустить напрямую на телефоне по USB (с включённой отладкой по USB)
+dx serve --android --target aarch64-linux-android
+```
+Подробнее об архитектуре мобильной версии — в [docs/android.md](docs/android.md).
 
 ### Первый запуск
 1. Запустите **Dore**.
@@ -90,7 +156,8 @@ $env:DORE_DATA_ROOT = "$env:TEMP\dore-profile"
 
 ```text
 apps/
-  dore-desktop/          # Десктопное приложение (Dioxus Desktop + WebView2)
+  dore-desktop/          # Десктопное приложение для Windows и Linux (Dioxus Desktop)
+  dore-mobile/           # Мобильное приложение для Android (Dioxus Mobile)
   dore-cli/              # Консольный клиент для диагностики и отладки
 crates/
   dore-domain/           # Доменные модели (треки, плейлисты, источники, ошибки)
