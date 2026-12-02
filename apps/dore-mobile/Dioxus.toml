@@ -1,5 +1,5 @@
 [application]
-name = "Dore Mobile"
+name = "Dore"
 sub_package = "dore-mobile"
 asset_dir = "assets"
 
