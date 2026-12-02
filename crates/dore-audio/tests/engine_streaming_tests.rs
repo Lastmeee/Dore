@@ -98,6 +98,7 @@ async fn headless_engine_plays_tracks_gaplessly_and_produces_live_fft_spectrum()
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
     while tokio::time::Instant::now() < deadline && !saw_b_finished {
         tokio::select! {
+            () = tokio::time::sleep_until(deadline) => break,
             ev = events.recv() => {
                 match ev {
                     Some(AudioEvent::TrackFinished { track_uri, transitioned_to_next, measured_lufs, .. }) => {
