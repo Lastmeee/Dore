@@ -22,3 +22,12 @@ webview_install_mode = { EmbedBootstrapper = { silent = true } }
 [bundle.windows.nsis]
 installer_icon = "assets/icon.ico"
 install_mode = "CurrentUser"
+
+[bundle.linux.deb]
+depends = [
+    "libwebkit2gtk-4.1-0",
+    "libgtk-3-0",
+    "libasound2t64 | libasound2",
+    "libayatana-appindicator3-1 | libappindicator3-1",
+    "libsecret-1-0",
+]

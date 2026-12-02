@@ -145,8 +145,9 @@ mod tests {
     #[test]
     fn media_controls_degrade_safely_without_hwnd() {
         let controls = PlatformMediaControls::try_new(None, |_| {});
+        #[cfg(target_os = "windows")]
         assert!(!controls.is_active());
-        // Calling setters on disabled controls must be a safe no-op
+        // Calling setters on disabled or active controls must be a safe no-op
         controls.set_metadata(&MediaTrackMetadata::default());
         controls.set_playback(MediaPlaybackState::Stopped);
     }

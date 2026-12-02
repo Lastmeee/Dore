@@ -213,24 +213,52 @@ fn open_raw_ipc_stream() -> Option<Box<dyn IpcStream>> {
     None
 }
 
+#[cfg(any(unix, test))]
+pub(crate) fn unix_ipc_socket_candidates(
+    xdg_runtime_dir: Option<&std::path::Path>,
+    tmp_dirs: &[std::path::PathBuf],
+) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    if let Some(xdg) = xdg_runtime_dir {
+        let subdirs = [
+            xdg.to_path_buf(),
+            xdg.join("app").join("com.discordapp.Discord"),
+            xdg.join("app").join("dev.vencord.Vesktop"),
+            xdg.join("snap.discord"),
+        ];
+        for base in subdirs {
+            for idx in 0..10 {
+                out.push(base.join(format!("discord-ipc-{idx}")));
+            }
+        }
+    }
+    for base in tmp_dirs {
+        for idx in 0..10 {
+            out.push(base.join(format!("discord-ipc-{idx}")));
+        }
+    }
+    out
+}
+
 #[cfg(unix)]
 fn open_raw_ipc_stream() -> Option<Box<dyn IpcStream>> {
-    let dirs = [
-        std::env::var_os("XDG_RUNTIME_DIR"),
+    let xdg = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
+    let tmp_dirs: Vec<std::path::PathBuf> = [
         std::env::var_os("TMPDIR"),
         std::env::var_os("TMP"),
         std::env::var_os("TEMP"),
         Some(std::ffi::OsString::from("/tmp")),
-    ];
-    for base_opt in dirs.into_iter().flatten() {
-        let base = std::path::PathBuf::from(base_opt);
-        for idx in 0..10 {
-            let sock = base.join(format!("discord-ipc-{idx}"));
-            if let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock) {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-                return Some(Box::new(stream));
-            }
+    ]
+    .into_iter()
+    .flatten()
+    .map(std::path::PathBuf::from)
+    .collect();
+
+    for sock in unix_ipc_socket_candidates(xdg.as_deref(), &tmp_dirs) {
+        if let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock) {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+            return Some(Box::new(stream));
         }
     }
     None
@@ -397,5 +425,23 @@ mod tests {
         let payload = build_set_activity_payload(42, None, "nonce-2");
         assert_eq!(payload["cmd"], "SET_ACTIVITY");
         assert!(payload["args"]["activity"].is_null());
+    }
+
+    #[test]
+    fn unix_ipc_candidates_include_flatpak_vesktop_and_snap() {
+        let xdg = std::path::Path::new("/run/user/1000");
+        let tmps = vec![std::path::PathBuf::from("/tmp")];
+        let candidates = unix_ipc_socket_candidates(Some(xdg), &tmps);
+        assert!(candidates.contains(&std::path::PathBuf::from("/run/user/1000/discord-ipc-0")));
+        assert!(candidates.contains(&std::path::PathBuf::from(
+            "/run/user/1000/app/com.discordapp.Discord/discord-ipc-0"
+        )));
+        assert!(candidates.contains(&std::path::PathBuf::from(
+            "/run/user/1000/app/dev.vencord.Vesktop/discord-ipc-0"
+        )));
+        assert!(candidates.contains(&std::path::PathBuf::from(
+            "/run/user/1000/snap.discord/discord-ipc-0"
+        )));
+        assert!(candidates.contains(&std::path::PathBuf::from("/tmp/discord-ipc-0")));
     }
 }

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Dore
+Comment=Desktop music player for Yandex Music and SoundCloud
+Exec=dore-desktop
+Icon=app.dore.desktop
+Terminal=false
+Type=Application
+Categories=AudioVideo;Audio;Player;Music;
+StartupWMClass=dore-desktop
+StartupNotify=true

@@ -1321,6 +1321,8 @@ struct AudioEngineWorker {
     deck_start_output_frame: u64,
     /// Total frames pushed into the current output stream's `rtrb`.
     total_pushed_frames: u64,
+    /// True after `flush_output_ring` until the audio thread drains `rtrb`.
+    awaiting_flush: bool,
 
     volume: f32,
     muted: bool,
@@ -1390,6 +1392,7 @@ impl AudioEngineWorker {
             next_generation: 0,
             deck_start_output_frame: 0,
             total_pushed_frames: 0,
+            awaiting_flush: false,
             volume,
             muted: false,
             normalization_enabled,
@@ -1745,6 +1748,15 @@ impl AudioEngineWorker {
         };
         if self.active_deck.is_none() {
             return false;
+        }
+        if self.awaiting_flush {
+            if self.rt_state.flush_requested.load(Ordering::Acquire) {
+                return false;
+            }
+            let now_played = self.rt_state.played_frames.load(Ordering::Acquire);
+            self.deck_start_output_frame = now_played;
+            self.total_pushed_frames = now_played;
+            self.awaiting_flush = false;
         }
 
         let free_slots = out.producer.slots();
@@ -2168,6 +2180,8 @@ impl AudioEngineWorker {
         self.output = new_output;
         self.equalizer.configure_format(new_rate, new_ch);
         self.equalizer.reset();
+        self.rt_state.flush_requested.store(false, Ordering::Release);
+        self.awaiting_flush = false;
         self.gain_stage = GainAndLimiter::new(self.effective_target_gain(), new_rate);
 
         if let Some(deck) = &mut self.active_deck {
@@ -2261,6 +2275,7 @@ impl AudioEngineWorker {
     fn flush_output_ring(&mut self) {
         self.rt_state.flush_requested.store(true, Ordering::Release);
         self.rt_state.underrun.store(false, Ordering::Release);
+        self.awaiting_flush = true;
     }
 
     fn reset_watchdog(&mut self) {
