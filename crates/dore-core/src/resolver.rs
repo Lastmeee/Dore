@@ -176,6 +176,7 @@ impl StreamResolver {
         match kind {
             ProviderKind::Yandex => self.yandex.read().ok().and_then(|g| g.clone()),
             ProviderKind::SoundCloud => self.soundcloud.read().ok().and_then(|g| g.clone()),
+            ProviderKind::Local => None,
         }
     }
 

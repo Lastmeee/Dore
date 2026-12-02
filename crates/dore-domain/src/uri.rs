@@ -16,6 +16,8 @@ pub enum ProviderKind {
     Yandex,
     /// SoundCloud (`soundcloud`).
     SoundCloud,
+    /// Local audio file on disk (`local`).
+    Local,
 }
 
 impl ProviderKind {
@@ -25,6 +27,7 @@ impl ProviderKind {
         match self {
             Self::Yandex => "yandex",
             Self::SoundCloud => "soundcloud",
+            Self::Local => "local",
         }
     }
 }
@@ -66,6 +69,7 @@ impl FromStr for ProviderKind {
         match s {
             "yandex" => Ok(Self::Yandex),
             "soundcloud" => Ok(Self::SoundCloud),
+            "local" => Ok(Self::Local),
             other => Err(TrackUriError::UnknownProvider(other.to_owned())),
         }
     }
@@ -100,6 +104,11 @@ impl TrackUri {
     /// Shorthand constructor for a SoundCloud track URI (`dore://soundcloud/<native_id>`).
     pub fn soundcloud(native_id: impl Into<String>) -> Result<Self, TrackUriError> {
         Self::new(ProviderKind::SoundCloud, native_id)
+    }
+
+    /// Shorthand constructor for a local file track URI (`dore://local/<native_id>`).
+    pub fn local(native_id: impl Into<String>) -> Result<Self, TrackUriError> {
+        Self::new(ProviderKind::Local, native_id)
     }
 
     /// Source provider of this track.

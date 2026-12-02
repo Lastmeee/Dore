@@ -78,6 +78,15 @@ pub enum AudioInputSource {
         /// Optional extension hint (e.g. `"flac"`, `"mp3"`, `"opus"`).
         extension_hint: Option<String>,
     },
+    /// Local audio file on disk (zero-copy seekable `std::fs::File`).
+    LocalFile {
+        /// Path to the audio file on disk.
+        path: PathBuf,
+        /// Optional container hint.
+        container_hint: Option<ContainerHint>,
+        /// Optional extension hint (e.g. `"flac"`, `"mp3"`, `"opus"`).
+        extension_hint: Option<String>,
+    },
 }
 
 /// Request descriptor for opening a track on the audio engine.
@@ -511,6 +520,12 @@ enum TrackStreamKind {
         extension_hint: Option<String>,
         decoder: AudioDecoderSession,
     },
+    LocalFile {
+        path: PathBuf,
+        container_hint: Option<ContainerHint>,
+        extension_hint: Option<String>,
+        decoder: AudioDecoderSession,
+    },
 }
 
 struct OpenedDeck {
@@ -556,6 +571,28 @@ impl OpenedDeck {
                 (
                     TrackStreamKind::LocalBytes {
                         bytes,
+                        container_hint,
+                        extension_hint,
+                        decoder: dec,
+                    },
+                    info,
+                )
+            }
+            AudioInputSource::LocalFile {
+                path,
+                container_hint,
+                extension_hint,
+            } => {
+                let file = std::fs::File::open(&path).map_err(|e| AudioError::Io(e.to_string()))?;
+                let dec = AudioDecoderSession::open(
+                    Box::new(file),
+                    container_hint,
+                    extension_hint.as_deref(),
+                )?;
+                let info = dec.info().clone();
+                (
+                    TrackStreamKind::LocalFile {
+                        path,
                         container_hint,
                         extension_hint,
                         decoder: dec,
@@ -631,7 +668,7 @@ impl OpenedDeck {
         match &self.stream {
             TrackStreamKind::Progressive { session, .. } => session.buffered_ratio(),
             TrackStreamKind::Hls(hls) => hls.buffered_ratio(),
-            TrackStreamKind::LocalBytes { .. } => 1.0,
+            TrackStreamKind::LocalBytes { .. } | TrackStreamKind::LocalFile { .. } => 1.0,
         }
     }
 
@@ -639,7 +676,7 @@ impl OpenedDeck {
         match &self.stream {
             TrackStreamKind::Progressive { session, .. } => session.is_buffering(),
             TrackStreamKind::Hls(hls) => hls.is_buffering(),
-            TrackStreamKind::LocalBytes { .. } => false,
+            TrackStreamKind::LocalBytes { .. } | TrackStreamKind::LocalFile { .. } => false,
         }
     }
 
@@ -676,6 +713,30 @@ impl OpenedDeck {
                 Err(_) => {
                     let mut reopened = AudioDecoderSession::open(
                         Box::new(Cursor::new(bytes.clone())),
+                        *container_hint,
+                        extension_hint.as_deref(),
+                    )?;
+                    let pos = if target > Duration::ZERO {
+                        reopened.seek(target)?
+                    } else {
+                        Duration::ZERO
+                    };
+                    *decoder = reopened;
+                    pos
+                }
+            },
+            TrackStreamKind::LocalFile {
+                path,
+                container_hint,
+                extension_hint,
+                decoder,
+            } => match decoder.seek(target) {
+                Ok(pos) => pos,
+                Err(_) => {
+                    let file =
+                        std::fs::File::open(path).map_err(|e| AudioError::Io(e.to_string()))?;
+                    let mut reopened = AudioDecoderSession::open(
+                        Box::new(file),
                         *container_hint,
                         extension_hint.as_deref(),
                     )?;
@@ -731,7 +792,8 @@ impl OpenedDeck {
                     }
                     ok
                 }
-                TrackStreamKind::LocalBytes { decoder, .. } => {
+                TrackStreamKind::LocalBytes { decoder, .. }
+                | TrackStreamKind::LocalFile { decoder, .. } => {
                     let ok = decoder.next_pcm_f32(raw_buf)?;
                     if ok {
                         self.info.sample_rate = decoder.info().sample_rate;
@@ -775,7 +837,7 @@ impl OpenedDeck {
         match &mut self.stream {
             TrackStreamKind::Progressive { session, .. } => session.close(),
             TrackStreamKind::Hls(hls) => hls.close(),
-            TrackStreamKind::LocalBytes { .. } => {}
+            TrackStreamKind::LocalBytes { .. } | TrackStreamKind::LocalFile { .. } => {}
         }
     }
 
@@ -783,7 +845,7 @@ impl OpenedDeck {
         match &mut self.stream {
             TrackStreamKind::Progressive { session, .. } => session.update_net(net),
             TrackStreamKind::Hls(hls) => hls.update_net(net),
-            TrackStreamKind::LocalBytes { .. } => {}
+            TrackStreamKind::LocalBytes { .. } | TrackStreamKind::LocalFile { .. } => {}
         }
     }
 

@@ -191,6 +191,7 @@ fn provider_quality_rank(provider: ProviderKind) -> u8 {
         // Yandex Music provides lossless FLAC + r128 metadata when equally available
         ProviderKind::Yandex => 2,
         ProviderKind::SoundCloud => 1,
+        ProviderKind::Local => 0,
     }
 }
 

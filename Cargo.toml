@@ -55,6 +55,7 @@ directories = "6"
 futures-util = "0.3"
 keyring = "3"
 raw-window-handle = "0.6"
+rfd = "0.15"
 single-instance = "0.3"
 souvlaki = "0.9"
 uuid = { version = "1", features = ["v4"] }

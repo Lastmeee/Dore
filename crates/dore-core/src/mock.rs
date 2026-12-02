@@ -617,6 +617,37 @@ impl MockCoreActor {
                 }
                 self.publish_app();
             }
+            UiCommand::ImportLocalFiles { paths } => {
+                for p in paths {
+                    let stem = p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Локальный трек")
+                        .to_owned();
+                    if let Ok(uri) = TrackUri::local(format!("mock-{}", self.app.library.local_tracks.len() + 1)) {
+                        self.app.library.local_tracks.push(UnifiedTrack {
+                            uri,
+                            title: stem,
+                            artists: vec![Artist::named("Локальный файл")],
+                            album: None,
+                            duration_ms: 180_000,
+                            artwork_url: None,
+                            isrc: None,
+                            explicit: false,
+                            popularity: None,
+                            availability: TrackAvailability::Available,
+                            loudness: None,
+                        });
+                    }
+                }
+                self.push_toast(ToastKind::Success, "Локальные треки добавлены (Mock)");
+                self.publish_app();
+            }
+            UiCommand::RemoveLocalTrack(uri) => {
+                self.app.library.local_tracks.retain(|t| t.uri != uri);
+                self.push_toast(ToastKind::Info, "Локальный трек удалён");
+                self.publish_app();
+            }
             UiCommand::UpdateSettings(settings) => {
                 self.app.settings = settings;
                 self.push_toast(ToastKind::Success, "Настройки сохранены");
@@ -1274,7 +1305,7 @@ impl MockCoreActor {
         if now_liked {
             self.app.library.liked_uris.insert(track.uri.clone());
             match track.provider() {
-                ProviderKind::SoundCloud => {
+                ProviderKind::SoundCloud | ProviderKind::Local => {
                     self.local_sc_likes.retain(|t| t.uri != track.uri);
                     self.local_sc_likes.insert(0, track.clone());
                 }
@@ -1819,6 +1850,7 @@ impl MockCoreActor {
                     self.cmd_search(q, s);
                 }
             }
+            ProviderKind::Local => {}
         }
         self.publish_app();
     }
@@ -2431,6 +2463,7 @@ fn codec_label_for_track(
             }
         }
         ProviderKind::SoundCloud => "HLS AAC · 256 kbps".to_owned(),
+        ProviderKind::Local => "ЛОК · FLAC".to_owned(),
     }
 }
 

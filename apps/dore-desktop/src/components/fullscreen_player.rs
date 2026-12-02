@@ -45,6 +45,7 @@ pub fn FullscreenPlayer() -> Element {
                     match track.provider() {
                         ProviderKind::Yandex => rsx! { span { class: "badge badge-yandex", "Яндекс Музыка" } },
                         ProviderKind::SoundCloud => rsx! { span { class: "badge badge-soundcloud", "SoundCloud" } },
+                        ProviderKind::Local => rsx! { span { class: "badge badge-local", "Локальный файл" } },
                     }
                     if let Some(c) = codec {
                         span { class: "badge badge-lossless", "{c}" }

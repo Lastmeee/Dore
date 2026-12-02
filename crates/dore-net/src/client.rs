@@ -578,7 +578,7 @@ impl NetClient {
     fn guard_for(&self, provider: ProviderKind) -> &ProviderGuard {
         match provider {
             ProviderKind::Yandex => &self.yandex,
-            ProviderKind::SoundCloud => &self.soundcloud,
+            ProviderKind::SoundCloud | ProviderKind::Local => &self.soundcloud,
         }
     }
 

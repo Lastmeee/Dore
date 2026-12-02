@@ -708,6 +708,7 @@ async fn resolve_for_uri(
             .resolve_stream(uri.native_id(), quality)
             .await
             .with_context(|| format!("ошибка резолва потока SoundCloud для {uri}")),
+        ProviderKind::Local => anyhow::bail!("локальные треки ({uri}) не требуют сетевого резолва"),
     }
 }
 

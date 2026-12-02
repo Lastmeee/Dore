@@ -2222,3 +2222,9 @@ button:disabled {
   font-size: 11px;
   color: var(--ink-muted);
 }
+
+.badge-local {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}

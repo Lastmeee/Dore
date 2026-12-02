@@ -55,6 +55,7 @@ pub fn TrackRow(
     #[props(default)] alternate_providers: Vec<ProviderKind>,
     #[props(default)] edit: Option<TrackRowEditActions>,
     #[props(default = 0)] total_count: usize,
+    #[props(default = false)] allow_remove_local: bool,
 ) -> Element {
     let mut ctx = use_context::<UiContext>();
     let app = ctx.app.read();
@@ -133,6 +134,7 @@ pub fn TrackRow(
                 match track.provider() {
                     ProviderKind::Yandex => rsx! { span { class: "badge badge-yandex", "ЯМ" } },
                     ProviderKind::SoundCloud => rsx! { span { class: "badge badge-soundcloud", "SC" } },
+                    ProviderKind::Local => rsx! { span { class: "badge badge-local", "ЛОК" } },
                 }
                 for alt in &alternate_providers {
                     match alt {
@@ -152,6 +154,14 @@ pub fn TrackRow(
                                 style: "opacity: 0.65;",
                                 title: "Также найден в SoundCloud",
                                 "+SC"
+                            }
+                        },
+                        ProviderKind::Local => rsx! {
+                            span {
+                                key: "alt-{alt}",
+                                class: "badge badge-local",
+                                style: "opacity: 0.65;",
+                                "+ЛОК"
                             }
                         },
                     }
@@ -272,6 +282,21 @@ pub fn TrackRow(
                         }
                     }
                 }
+                if allow_remove_local && track.provider() == ProviderKind::Local {
+                    button {
+                        class: "icon-btn",
+                        style: "width: 28px; height: 28px; color: #fca5a5;",
+                        title: "Убрать локальный трек из библиотеки",
+                        onclick: {
+                            let uri = track.uri.clone();
+                            move |e| {
+                                e.stop_propagation();
+                                ctx.dispatch(UiCommand::RemoveLocalTrack(uri.clone()));
+                            }
+                        },
+                        IconTrash { size: 13 }
+                    }
+                }
             }
         }
     }
@@ -302,6 +327,7 @@ pub fn VirtualizedTrackList(
     tracks: Vec<UnifiedTrack>,
     #[props(default = 520.0)] viewport_height_px: f64,
     #[props(default)] edit: Option<TrackRowEditActions>,
+    #[props(default = false)] allow_remove_local: bool,
 ) -> Element {
     let mut scroll_top = use_signal(|| 0.0_f64);
     let mut measured_height = use_signal(|| viewport_height_px);
@@ -320,6 +346,7 @@ pub fn VirtualizedTrackList(
                         context_queue: shared_queue.clone(),
                         edit: edit.clone(),
                         total_count: total,
+                        allow_remove_local,
                     }
                 }
             }
@@ -389,6 +416,7 @@ pub fn VirtualizedTrackList(
                         context_queue: shared_queue.clone(),
                         edit: edit.clone(),
                         total_count: total,
+                        allow_remove_local,
                     }
                 }
                 div { style: "height: {bottom_spacer}px;" }

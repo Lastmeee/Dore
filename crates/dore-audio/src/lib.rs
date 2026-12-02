@@ -15,6 +15,7 @@ pub mod engine;
 pub mod fetcher;
 pub mod hls;
 pub mod http_source;
+pub mod metadata;
 pub mod player;
 
 pub use analyzer::{FFT_SIZE, SPECTRUM_BANDS, SpectrumAnalyzer, SpectrumSnapshot};
@@ -39,4 +40,8 @@ pub use fetcher::{
 };
 pub use hls::{HlsAudioStream, HlsByteRange, HlsInitMap, HlsManifest, HlsSegment, parse_hls_playlist};
 pub use http_source::HttpRangeMediaSource;
+pub use metadata::{
+    LocalTrackMetadata, SUPPORTED_LOCAL_AUDIO_EXTENSIONS, is_supported_local_audio_path,
+    probe_local_audio_file,
+};
 pub use player::{PlayOptions, PlaybackReport, play_session_blocking};
