@@ -11,6 +11,7 @@ sudo apt-get install -y \
   libwebkit2gtk-4.1-dev \
   libgtk-3-dev \
   libayatana-appindicator3-dev \
+  libxdo-dev \
   libasound2-dev \
   libdbus-1-dev \
   libssl-dev \
@@ -21,12 +22,12 @@ sudo apt-get install -y \
 
 ### Arch Linux
 ```bash
-sudo pacman -S --needed webkit2gtk-4.1 gtk3 libayatana-appindicator alsa-lib dbus openssl cmake opus pkgconf
+sudo pacman -S --needed webkit2gtk-4.1 gtk3 libayatana-appindicator xdotool alsa-lib dbus openssl cmake opus pkgconf
 ```
 
 ### Fedora
 ```bash
-sudo dnf install webkit2gtk4.1-devel gtk3-devel libayatana-appindicator-gtk3-devel alsa-lib-devel dbus-devel openssl-devel cmake opus-devel pkgconf-pkg-config
+sudo dnf install webkit2gtk4.1-devel gtk3-devel libayatana-appindicator-gtk3-devel libxdo-devel alsa-lib-devel dbus-devel openssl-devel cmake opus-devel pkgconf-pkg-config
 ```
 
 ## Сборка и запуск
