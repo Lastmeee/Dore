@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["libopus"]
+libopus = ["dep:symphonia-adapter-libopus"]
+
 [dependencies]
 aes.workspace = true
 async-trait.workspace = true
@@ -24,9 +28,9 @@ rubato.workspace = true
 rustfft.workspace = true
 sha2.workspace = true
 symphonia.workspace = true
-symphonia-adapter-libopus.workspace = true
+symphonia-adapter-libopus = { workspace = true, optional = true }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 tokio-util.workspace = true
 tracing.workspace = true
 url.workspace = true

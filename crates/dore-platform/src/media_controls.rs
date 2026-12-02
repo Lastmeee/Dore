@@ -4,10 +4,13 @@
 //! missing HWND, or D-Bus error), logs a warning and degrades cleanly to a no-op handle so
 //! application startup is never obstructed.
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use std::ffi::c_void;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use souvlaki::{
     MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
     SeekDirection,
@@ -64,11 +67,48 @@ pub enum MediaPlaybackState {
 }
 
 /// Non-fatal OS media controls wrapper (no-op when disabled or unsupported).
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 #[derive(Clone)]
 pub struct PlatformMediaControls {
     controls: Option<Arc<Mutex<MediaControls>>>,
 }
 
+/// Mobile stub for OS media controls (until JNI `MediaSession` bridge is wired).
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+#[derive(Clone)]
+pub struct PlatformMediaControls;
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+impl PlatformMediaControls {
+    /// Creates a disabled no-op handle.
+    #[must_use]
+    pub const fn disabled() -> Self {
+        Self
+    }
+
+    /// Mobile stub returning an inactive handle without error.
+    #[must_use]
+    pub fn try_new<F>(_raw_hwnd: Option<isize>, _on_command: F) -> Self
+    where
+        F: Fn(MediaControlCommand) + Send + 'static,
+    {
+        Self
+    }
+
+    /// Returns `false` on mobile until `MediaSession` JNI bridge is attached.
+    #[must_use]
+    pub const fn is_active(&self) -> bool {
+        false
+    }
+
+    /// No-op metadata update on mobile stub.
+    pub fn set_metadata(&self, _meta: &MediaTrackMetadata) {}
+
+    /// No-op playback state update on mobile stub.
+    pub fn set_playback(&self, _state: MediaPlaybackState) {}
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 impl PlatformMediaControls {
     /// Creates a disabled no-op handle (used in tests or headless environments).
     #[must_use]
@@ -188,6 +228,7 @@ impl PlatformMediaControls {
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn map_souvlaki_event(event: MediaControlEvent) -> Option<MediaControlCommand> {
     match event {
         MediaControlEvent::Play => Some(MediaControlCommand::Play),

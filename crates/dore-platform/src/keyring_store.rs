@@ -178,6 +178,7 @@ impl CredentialStore {
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn read_os_keyring(service: &str, account: &str) -> Result<Option<String>, String> {
     let entry = keyring::Entry::new(service, account)
         .map_err(|err| format!("keyring open error: {err}"))?;
@@ -188,6 +189,7 @@ fn read_os_keyring(service: &str, account: &str) -> Result<Option<String>, Strin
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn write_os_keyring(service: &str, account: &str, token: &SecretToken) -> Result<(), String> {
     let entry = keyring::Entry::new(service, account)
         .map_err(|err| format!("keyring open error: {err}"))?;
@@ -196,11 +198,55 @@ fn write_os_keyring(service: &str, account: &str, token: &SecretToken) -> Result
         .map_err(|err| format!("keyring write error: {err}"))
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn delete_os_keyring(service: &str, account: &str) -> Result<(), String> {
     let entry = keyring::Entry::new(service, account)
         .map_err(|err| format!("keyring open error: {err}"))?;
     match entry.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(err) => Err(format!("keyring delete error: {err}")),
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+fn mobile_token_path() -> std::path::PathBuf {
+    crate::paths::AppPaths::resolve()
+        .config_dir
+        .join(".session_token")
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+fn read_os_keyring(_service: &str, _account: &str) -> Result<Option<String>, String> {
+    let path = mobile_token_path();
+    match std::fs::read_to_string(&path) {
+        Ok(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(trimmed.to_owned()))
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!("token file read error: {err}")),
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+fn write_os_keyring(_service: &str, _account: &str, token: &SecretToken) -> Result<(), String> {
+    let path = mobile_token_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("token dir error: {e}"))?;
+    }
+    std::fs::write(&path, token.expose_secret()).map_err(|e| format!("token write error: {e}"))
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+fn delete_os_keyring(_service: &str, _account: &str) -> Result<(), String> {
+    let path = mobile_token_path();
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!("token delete error: {err}")),
     }
 }

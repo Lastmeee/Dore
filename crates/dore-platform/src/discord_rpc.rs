@@ -213,7 +213,7 @@ fn open_raw_ipc_stream() -> Option<Box<dyn IpcStream>> {
     None
 }
 
-#[cfg(any(unix, test))]
+#[cfg(any(all(unix, not(target_os = "android"), not(target_os = "ios")), test))]
 pub(crate) fn unix_ipc_socket_candidates(
     xdg_runtime_dir: Option<&std::path::Path>,
     tmp_dirs: &[std::path::PathBuf],
@@ -240,7 +240,7 @@ pub(crate) fn unix_ipc_socket_candidates(
     out
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios")))]
 fn open_raw_ipc_stream() -> Option<Box<dyn IpcStream>> {
     let xdg = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
     let tmp_dirs: Vec<std::path::PathBuf> = [
@@ -264,7 +264,10 @@ fn open_raw_ipc_stream() -> Option<Box<dyn IpcStream>> {
     None
 }
 
-#[cfg(not(any(target_os = "windows", unix)))]
+#[cfg(not(any(
+    target_os = "windows",
+    all(unix, not(target_os = "android"), not(target_os = "ios"))
+)))]
 fn open_raw_ipc_stream() -> Option<Box<dyn IpcStream>> {
     None
 }
