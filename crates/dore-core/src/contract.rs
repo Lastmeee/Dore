@@ -210,6 +210,13 @@ pub enum UiCommand {
         /// Optional custom title overriding the remote playlist title.
         custom_title: Option<String>,
     },
+    /// Imports local audio files or directories into the library.
+    ImportLocalFiles {
+        /// File or directory paths selected by the user.
+        paths: Vec<std::path::PathBuf>,
+    },
+    /// Removes a local audio track from the Dore library (does not delete the file on disk).
+    RemoveLocalTrack(TrackUri),
 
     // --- Settings, Lifecycle & Diagnostics ---
     /// Persists updated user settings.
@@ -390,6 +397,8 @@ pub struct LibraryState {
     pub active_playlist: Option<ActivePlaylistState>,
     /// Recently played tracks (most recent first).
     pub recent_tracks: Vec<UnifiedTrack>,
+    /// Imported local audio tracks on disk.
+    pub local_tracks: Vec<UnifiedTrack>,
     /// Number of unsent local mutations queued in outbox.
     pub sync_pending_count: usize,
     /// Status of importing a playlist by URL.

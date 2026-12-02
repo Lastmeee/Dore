@@ -27,6 +27,7 @@ fn provider_slug(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::Yandex => "yandex",
         ProviderKind::SoundCloud => "soundcloud",
+        ProviderKind::Local => "local",
     }
 }
 
@@ -1549,4 +1550,103 @@ pub fn clear_yandex_cloud_data(conn: &mut Connection) -> Result<(), StorageError
     )?;
     tx.commit()?;
     Ok(())
+}
+
+/// Persisted local audio track record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocalTrackRecord {
+    /// Unified track metadata.
+    pub track: UnifiedTrack,
+    /// Absolute path on disk.
+    pub file_path: std::path::PathBuf,
+    /// File size in bytes.
+    pub file_size_bytes: u64,
+    /// Human-readable codec label (`"FLAC"`, `"MP3"`, etc.).
+    pub codec_label: String,
+}
+
+/// Inserts or updates a local audio track in `tracks_catalog`, `tracks_fts`, and `local_tracks`.
+pub fn upsert_local_track(
+    conn: &mut Connection,
+    record: &LocalTrackRecord,
+) -> Result<(), StorageError> {
+    let tx = conn.transaction()?;
+    upsert_track_tx(&tx, &record.track)?;
+    let now = Utc::now().timestamp();
+    let path_str = record.file_path.to_string_lossy().into_owned();
+    let size_i64 = i64::try_from(record.file_size_bytes).unwrap_or(i64::MAX);
+    tx.execute(
+        "INSERT OR REPLACE INTO local_tracks (track_uri, file_path, file_size_bytes, codec_label, added_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            record.track.uri.to_string(),
+            path_str,
+            size_i64,
+            record.codec_label,
+            now
+        ],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Lists all imported local tracks (most recently added first).
+pub fn list_local_tracks(conn: &Connection) -> Result<Vec<UnifiedTrack>, StorageError> {
+    let sql = format!(
+        "SELECT {TRACK_SELECT_COLS}
+         FROM local_tracks lt
+         JOIN tracks_catalog tc ON tc.track_uri = lt.track_uri
+         ORDER BY lt.added_at DESC, lt.track_uri ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], |row| row_to_track(row, 0))?;
+    let mut tracks = Vec::new();
+    for row in rows {
+        tracks.push(row?);
+    }
+    Ok(tracks)
+}
+
+/// Returns `(file_path, codec_label)` for a local track URI if registered.
+pub fn get_local_track_path(
+    conn: &Connection,
+    track_uri: &TrackUri,
+) -> Result<Option<(std::path::PathBuf, String)>, StorageError> {
+    let row = conn
+        .query_row(
+            "SELECT file_path, codec_label FROM local_tracks WHERE track_uri = ?1",
+            params![track_uri.to_string()],
+            |r| {
+                let p: String = r.get(0)?;
+                let c: String = r.get(1)?;
+                Ok((std::path::PathBuf::from(p), c))
+            },
+        )
+        .optional()?;
+    Ok(row)
+}
+
+/// Removes a local track from `local_tracks`, `liked_tracks`, `playlist_items`, `tracks_fts`, and `tracks_catalog`.
+pub fn remove_local_track(conn: &mut Connection, track_uri: &TrackUri) -> Result<bool, StorageError> {
+    let uri_str = track_uri.to_string();
+    let tx = conn.transaction()?;
+    let removed = tx.execute(
+        "DELETE FROM local_tracks WHERE track_uri = ?1",
+        params![&uri_str],
+    )?;
+    if removed > 0 {
+        tx.execute("DELETE FROM liked_tracks WHERE track_uri = ?1", params![&uri_str])?;
+        tx.execute(
+            "DELETE FROM playlist_items WHERE track_uri = ?1",
+            params![&uri_str],
+        )?;
+        tx.execute("DELETE FROM play_history WHERE track_uri = ?1", params![&uri_str])?;
+        tx.execute("DELETE FROM tracks_fts WHERE track_uri = ?1", params![&uri_str])?;
+        tx.execute(
+            "DELETE FROM tracks_catalog WHERE track_uri = ?1",
+            params![&uri_str],
+        )?;
+    }
+    tx.commit()?;
+    Ok(removed > 0)
 }

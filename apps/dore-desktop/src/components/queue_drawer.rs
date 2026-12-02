@@ -89,6 +89,7 @@ pub fn QueueDrawer() -> Element {
                                                 match track.provider() {
                                                     ProviderKind::Yandex => rsx! { span { class: "badge badge-yandex", style: "font-size: 9px; padding: 1px 4px;", "ЯМ" } },
                                                     ProviderKind::SoundCloud => rsx! { span { class: "badge badge-soundcloud", style: "font-size: 9px; padding: 1px 4px;", "SC" } },
+                                                    ProviderKind::Local => rsx! { span { class: "badge badge-local", style: "font-size: 9px; padding: 1px 4px;", "ЛОК" } },
                                                 }
                                                 span { class: "track-artist", "{track.artists_display()}" }
                                             }

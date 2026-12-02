@@ -123,6 +123,7 @@ pub fn SearchView() -> Element {
                             let name = match report.provider {
                                 ProviderKind::Yandex => "Яндекс Музыка",
                                 ProviderKind::SoundCloud => "SoundCloud",
+                                ProviderKind::Local => "Локальные",
                             };
                             let elapsed_ms = report.elapsed.as_millis();
                             match &report.status {

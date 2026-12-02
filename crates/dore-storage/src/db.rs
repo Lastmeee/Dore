@@ -589,6 +589,35 @@ impl Storage {
     pub async fn clear_yandex_cloud_data(&self) -> Result<(), StorageError> {
         self.write(repo::clear_yandex_cloud_data).await
     }
+
+    /// Inserts or updates an imported local audio track.
+    pub async fn upsert_local_track(
+        &self,
+        record: repo::LocalTrackRecord,
+    ) -> Result<(), StorageError> {
+        self.write(move |conn| repo::upsert_local_track(conn, &record))
+            .await
+    }
+
+    /// Lists all imported local tracks.
+    pub async fn list_local_tracks(&self) -> Result<Vec<UnifiedTrack>, StorageError> {
+        self.read(repo::list_local_tracks).await
+    }
+
+    /// Returns `(file_path, codec_label)` for a local track URI.
+    pub async fn get_local_track_path(
+        &self,
+        track_uri: TrackUri,
+    ) -> Result<Option<(std::path::PathBuf, String)>, StorageError> {
+        self.read(move |conn| repo::get_local_track_path(conn, &track_uri))
+            .await
+    }
+
+    /// Removes a local track from the library.
+    pub async fn remove_local_track(&self, track_uri: TrackUri) -> Result<bool, StorageError> {
+        self.write(move |conn| repo::remove_local_track(conn, &track_uri))
+            .await
+    }
 }
 
 fn open_and_verify_rw(db_path: &Path) -> Result<Connection, StorageError> {

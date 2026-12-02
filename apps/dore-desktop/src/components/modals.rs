@@ -124,6 +124,7 @@ pub fn ImportPlaylistModal() -> Element {
                             match prov {
                                 ProviderKind::Yandex => "Определён: Яндекс Музыка",
                                 ProviderKind::SoundCloud => "Определён: SoundCloud",
+                                ProviderKind::Local => "Локальные файлы",
                             }
                         }
                     }

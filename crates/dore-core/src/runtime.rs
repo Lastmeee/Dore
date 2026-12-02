@@ -407,6 +407,23 @@ enum CoreInternalEvent {
         track: UnifiedTrack,
         result: Result<ResolvedStream, ProviderError>,
     },
+    LocalTrackLoaded {
+        generation: u64,
+        track: UnifiedTrack,
+        file_path: PathBuf,
+        codec_label: String,
+        start_paused: bool,
+        start_position: Duration,
+    },
+    PreparedLocalTrack {
+        track: UnifiedTrack,
+        file_path: PathBuf,
+    },
+    LocalFilesImported {
+        added: usize,
+        skipped: usize,
+        first_error: Option<String>,
+    },
     WaveBatchArrived {
         is_start: bool,
         seeds: Vec<WaveSeed>,
@@ -1187,6 +1204,23 @@ impl DoreCoreActor {
             UiCommand::ImportPlaylistByUrl { url, custom_title } => {
                 self.start_playlist_import(url, custom_title);
             }
+            UiCommand::ImportLocalFiles { paths } => {
+                self.spawn_import_local_files(paths);
+            }
+            UiCommand::RemoveLocalTrack(uri) => {
+                match self.storage.remove_local_track(uri).await {
+                    Ok(true) => {
+                        self.reload_library_from_storage().await;
+                        self.push_toast(ToastKind::Info, "Локальный трек удалён из библиотеки".to_owned());
+                        self.publish_app();
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        self.push_toast(ToastKind::Error, err.to_string());
+                        self.publish_app();
+                    }
+                }
+            }
 
             // --- Settings, Lifecycle & Diagnostics ---
             UiCommand::UpdateSettings(next) => {
@@ -1228,6 +1262,7 @@ impl DoreCoreActor {
                             });
                         }
                     }
+                    ProviderKind::Local => {}
                 }
                 // If playback halted on an error, retry loading the current track from its saved offset
                 if matches!(self.state.playback, PlaybackStatus::Error(_))
@@ -1418,6 +1453,95 @@ impl DoreCoreActor {
                     self.queue.clear_prepared_marker();
                 }
             },
+            CoreInternalEvent::LocalTrackLoaded {
+                generation,
+                track,
+                file_path,
+                codec_label,
+                start_paused,
+                start_position,
+            } => {
+                if generation != self.play_generation {
+                    return;
+                }
+                if !file_path.is_file() {
+                    self.handle_track_failure(&track, "Локальный файл не найден на диске")
+                        .await;
+                    return;
+                }
+                let ext = file_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_ascii_lowercase);
+                self.state.active_codec_label = Some(if codec_label.is_empty() {
+                    "ЛОК".to_owned()
+                } else {
+                    format!("ЛОК · {codec_label}")
+                });
+                self.publish_app();
+                self.audio.load_and_play(
+                    TrackLoadRequest {
+                        track_uri: track.uri.clone(),
+                        source: AudioInputSource::LocalFile {
+                            path: file_path,
+                            container_hint: None,
+                            extension_hint: ext,
+                        },
+                        duration_hint: (track.duration_ms > 0)
+                            .then(|| Duration::from_millis(track.duration_ms)),
+                        loudness: track.loudness,
+                    },
+                    start_paused,
+                    start_position,
+                );
+            }
+            CoreInternalEvent::PreparedLocalTrack { track, file_path } => {
+                if !file_path.is_file() {
+                    self.queue.clear_prepared_marker();
+                    return;
+                }
+                let ext = file_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_ascii_lowercase);
+                self.audio.prepare_next(TrackLoadRequest {
+                    track_uri: track.uri.clone(),
+                    source: AudioInputSource::LocalFile {
+                        path: file_path,
+                        container_hint: None,
+                        extension_hint: ext,
+                    },
+                    duration_hint: (track.duration_ms > 0)
+                        .then(|| Duration::from_millis(track.duration_ms)),
+                    loudness: track.loudness,
+                });
+            }
+            CoreInternalEvent::LocalFilesImported {
+                added,
+                skipped,
+                first_error,
+            } => {
+                self.reload_library_from_storage().await;
+                if added > 0 {
+                    let msg = if skipped > 0 {
+                        format!("Добавлено локальных треков: {added} (пропущено: {skipped})")
+                    } else {
+                        format!("Добавлено локальных треков: {added}")
+                    };
+                    self.push_toast(ToastKind::Success, msg);
+                } else if let Some(err) = first_error {
+                    self.push_toast(
+                        ToastKind::Error,
+                        format!("Не удалось добавить локальные треки: {err}"),
+                    );
+                } else {
+                    self.push_toast(
+                        ToastKind::Info,
+                        "Поддерживаемые аудиофайлы не найдены".to_owned(),
+                    );
+                }
+                self.publish_app();
+            }
             CoreInternalEvent::WaveBatchArrived {
                 is_start,
                 seeds,
@@ -1523,6 +1647,7 @@ impl DoreCoreActor {
                 match provider {
                     ProviderKind::Yandex => self.health.yandex_server = snapshot,
                     ProviderKind::SoundCloud => self.health.soundcloud_server = snapshot,
+                    ProviderKind::Local => {}
                 }
                 self.publish_health();
             }
@@ -1742,12 +1867,46 @@ impl DoreCoreActor {
         let storage = self.storage.clone();
 
         tokio::spawn(async move {
-            // Hydrate any locally saved SoundCloud loudness before resolving/playing
+            // Hydrate any locally saved loudness before resolving/playing
             let mut hydrated_track = track;
             if hydrated_track.loudness.is_none()
                 && let Ok(Some(cached)) = storage.get_track(hydrated_track.uri.clone()).await
             {
                 hydrated_track.loudness = cached.loudness;
+            }
+
+            if hydrated_track.uri.provider() == ProviderKind::Local {
+                match storage.get_local_track_path(hydrated_track.uri.clone()).await {
+                    Ok(Some((file_path, codec_label))) => {
+                        let _ = tx.send(CoreInternalEvent::LocalTrackLoaded {
+                            generation,
+                            track: hydrated_track,
+                            file_path,
+                            codec_label,
+                            start_paused,
+                            start_position,
+                        });
+                    }
+                    Ok(None) => {
+                        let _ = tx.send(CoreInternalEvent::StreamResolved {
+                            generation,
+                            track: hydrated_track,
+                            start_paused,
+                            start_position,
+                            result: Err(ProviderError::NotFound),
+                        });
+                    }
+                    Err(err) => {
+                        let _ = tx.send(CoreInternalEvent::StreamResolved {
+                            generation,
+                            track: hydrated_track,
+                            start_paused,
+                            start_position,
+                            result: Err(ProviderError::ApiChanged(err.to_string())),
+                        });
+                    }
+                }
+                return;
             }
 
             let res = resolver.resolve(&hydrated_track.uri).await;
@@ -1772,6 +1931,18 @@ impl DoreCoreActor {
                 && let Ok(Some(cached)) = storage.get_track(hydrated.uri.clone()).await
             {
                 hydrated.loudness = cached.loudness;
+            }
+
+            if hydrated.uri.provider() == ProviderKind::Local {
+                if let Ok(Some((file_path, _))) =
+                    storage.get_local_track_path(hydrated.uri.clone()).await
+                {
+                    let _ = tx.send(CoreInternalEvent::PreparedLocalTrack {
+                        track: hydrated,
+                        file_path,
+                    });
+                }
+                return;
             }
 
             // Architecture section 10.5: if preload fails, retry at lower quality!
@@ -2105,6 +2276,9 @@ impl DoreCoreActor {
         }
         if let Ok(recent) = self.storage.recent_tracks(24).await {
             self.state.library.recent_tracks = recent;
+        }
+        if let Ok(local) = self.storage.list_local_tracks().await {
+            self.state.library.local_tracks = local;
         }
         if let Ok(pending) = self.storage.outbox_pending_count().await {
             self.state.library.sync_pending_count = pending;
@@ -2651,6 +2825,7 @@ impl DoreCoreActor {
         let importer = match provider {
             ProviderKind::Yandex => self.yandex_playlist_import.clone(),
             ProviderKind::SoundCloud => self.sc_playlist_import.clone(),
+            ProviderKind::Local => None,
         };
         let Some(importer) = importer else {
             let msg = "Импорт плейлистов для этого провайдера не настроен".to_owned();
@@ -2759,4 +2934,137 @@ impl DoreCoreActor {
         );
         self.publish_app();
     }
+
+    fn spawn_import_local_files(&self, paths: Vec<PathBuf>) {
+        let storage = self.storage.clone();
+        let tx = self.internal_tx.clone();
+        tokio::spawn(async move {
+            let expanded = tokio::task::spawn_blocking(move || collect_audio_files(&paths))
+                .await
+                .unwrap_or_default();
+
+            let mut added = 0usize;
+            let mut skipped = 0usize;
+            let mut first_error: Option<String> = None;
+
+            for file_path in expanded {
+                let probe_path = file_path.clone();
+                let meta_res = tokio::task::spawn_blocking(move || {
+                    dore_audio::probe_local_audio_file(&probe_path)
+                })
+                .await;
+
+                let meta = match meta_res {
+                    Ok(Ok(m)) => m,
+                    Ok(Err(err)) => {
+                        skipped = skipped.saturating_add(1);
+                        if first_error.is_none() {
+                            first_error = Some(err.to_string());
+                        }
+                        continue;
+                    }
+                    Err(err) => {
+                        skipped = skipped.saturating_add(1);
+                        if first_error.is_none() {
+                            first_error = Some(err.to_string());
+                        }
+                        continue;
+                    }
+                };
+
+                let canonical = std::fs::canonicalize(&file_path).unwrap_or(file_path);
+                let id_hash = hash_local_path(&canonical);
+                let Ok(uri) = TrackUri::local(id_hash) else {
+                    skipped = skipped.saturating_add(1);
+                    continue;
+                };
+
+                let track = UnifiedTrack {
+                    uri,
+                    title: meta.title,
+                    artists: vec![dore_domain::Artist::named(meta.artist)],
+                    album: meta.album.map(|t| dore_domain::Album {
+                        id: None,
+                        title: t,
+                        year: None,
+                        artwork_url: None,
+                    }),
+                    duration_ms: meta.duration_ms,
+                    artwork_url: None,
+                    isrc: None,
+                    explicit: false,
+                    popularity: None,
+                    availability: dore_domain::TrackAvailability::Available,
+                    loudness: None,
+                };
+
+                let record = dore_storage::LocalTrackRecord {
+                    track,
+                    file_path: canonical,
+                    file_size_bytes: meta.file_size_bytes,
+                    codec_label: meta.codec_label,
+                };
+
+                if let Err(err) = storage.upsert_local_track(record).await {
+                    skipped = skipped.saturating_add(1);
+                    if first_error.is_none() {
+                        first_error = Some(err.to_string());
+                    }
+                } else {
+                    added = added.saturating_add(1);
+                }
+            }
+
+            let _ = tx.send(CoreInternalEvent::LocalFilesImported {
+                added,
+                skipped,
+                first_error,
+            });
+        });
+    }
+}
+
+fn collect_audio_files(inputs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for p in inputs {
+        collect_recursive(p, 0, &mut seen, &mut out);
+    }
+    out
+}
+
+fn collect_recursive(
+    path: &std::path::Path,
+    depth: usize,
+    seen: &mut HashSet<PathBuf>,
+    out: &mut Vec<PathBuf>,
+) {
+    if depth > 4 {
+        return;
+    }
+    if path.is_file() {
+        if dore_audio::is_supported_local_audio_path(path) {
+            let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            if seen.insert(key.clone()) {
+                out.push(key);
+            }
+        }
+        return;
+    }
+    if path.is_dir()
+        && let Ok(entries) = std::fs::read_dir(path)
+    {
+        for entry in entries.flatten() {
+            collect_recursive(&entry.path(), depth.saturating_add(1), seen, out);
+        }
+    }
+}
+
+fn hash_local_path(path: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(path.to_string_lossy().as_bytes());
+    let digest = hasher.finalize();
+    let full = hex::encode(digest);
+    full.chars().take(24).collect()
 }

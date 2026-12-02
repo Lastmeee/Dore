@@ -20,6 +20,7 @@ pub use outbox::{
     LikeCoalesceDecision, MAX_OUTBOX_RETRIES, OutboxActionType, OutboxEntry, OutboxPayload,
     OutboxStatus, decide_like_coalesce, outbox_backoff_secs,
 };
+pub use repo::LocalTrackRecord;
 
 #[cfg(test)]
 #[allow(
@@ -269,5 +270,42 @@ mod tests {
 
         let liked = recovered.liked_uri_set().await.unwrap();
         assert!(liked.contains(&TrackUri::soundcloud("777").unwrap()));
+    }
+
+    #[tokio::test]
+    async fn local_tracks_crud_and_removal_work() {
+        let storage = Storage::open_in_memory().unwrap();
+        let uri = TrackUri::local("abc123").unwrap();
+        let track = UnifiedTrack {
+            uri: uri.clone(),
+            title: "My Local Track".to_owned(),
+            artists: vec![Artist::named("Local Artist")],
+            album: None,
+            duration_ms: 120_000,
+            artwork_url: None,
+            isrc: None,
+            explicit: false,
+            popularity: None,
+            availability: TrackAvailability::Available,
+            loudness: None,
+        };
+        let rec = LocalTrackRecord {
+            track: track.clone(),
+            file_path: std::path::PathBuf::from("C:/Music/my_track.flac"),
+            file_size_bytes: 1_024_000,
+            codec_label: "FLAC".to_owned(),
+        };
+        storage.upsert_local_track(rec).await.unwrap();
+
+        let listed = storage.list_local_tracks().await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].uri, uri);
+
+        let path_info = storage.get_local_track_path(uri.clone()).await.unwrap().unwrap();
+        assert_eq!(path_info.1, "FLAC");
+
+        assert!(storage.remove_local_track(uri.clone()).await.unwrap());
+        assert!(storage.list_local_tracks().await.unwrap().is_empty());
+        assert!(storage.get_local_track_path(uri).await.unwrap().is_none());
     }
 }

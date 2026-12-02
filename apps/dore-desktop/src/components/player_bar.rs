@@ -102,6 +102,7 @@ pub fn PlayerBar() -> Element {
                             match track.provider() {
                                 ProviderKind::Yandex => rsx! { span { class: "badge badge-yandex", "ЯМ" } },
                                 ProviderKind::SoundCloud => rsx! { span { class: "badge badge-soundcloud", "SC" } },
+                                ProviderKind::Local => rsx! { span { class: "badge badge-local", "ЛОК" } },
                             }
                         }
                         div { style: "display: flex; align-items: center; gap: 6px; min-width: 0;",

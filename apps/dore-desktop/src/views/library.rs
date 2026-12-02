@@ -5,7 +5,7 @@ use dore_core::{LoadStatus, UiCommand};
 use dore_domain::{PlaylistOrigin, ProviderKind};
 
 use crate::components::icons::{
-    IconCloud, IconHeart, IconLayers, IconLink, IconPlus, IconRefresh,
+    IconCloud, IconHeart, IconLayers, IconLink, IconMusic, IconPlus, IconRefresh, IconUpload,
 };
 use crate::components::VirtualizedTrackList;
 use crate::state::{AppRoute, UiContext};
@@ -15,6 +15,7 @@ enum LibraryTab {
     Liked,
     HybridPlaylists,
     YandexPlaylists,
+    Local,
 }
 
 #[component]
@@ -59,8 +60,19 @@ pub fn LibraryView() -> Element {
         .filter(|p| p.origin == PlaylistOrigin::YandexCloud)
         .cloned()
         .collect();
+    let filtered_local: Vec<_> = library
+        .local_tracks
+        .iter()
+        .filter(|t| {
+            query_lower.is_empty()
+                || t.title.to_lowercase().contains(&query_lower)
+                || t.artists_display().to_lowercase().contains(&query_lower)
+        })
+        .cloned()
+        .collect();
 
-    let is_virtualized_likes = current_tab == LibraryTab::Liked && filtered_likes.len() >= 60;
+    let is_virtualized_likes = (current_tab == LibraryTab::Liked && filtered_likes.len() >= 60)
+        || (current_tab == LibraryTab::Local && filtered_local.len() >= 60);
 
     rsx! {
         div { class: if is_virtualized_likes { "view-enter view-fill" } else { "view-enter" },
@@ -75,6 +87,29 @@ pub fn LibraryView() -> Element {
                             ctx.navigate(AppRoute::Playlist("hybrid-stress-1200".to_owned()));
                         },
                         "Тест 1200 треков"
+                    }
+                    button {
+                        class: "btn btn-secondary btn-sm",
+                        onclick: move |_| {
+                            spawn(async move {
+                                if let Some(files) = rfd::AsyncFileDialog::new()
+                                    .set_title("Выберите аудиофайлы")
+                                    .add_filter(
+                                        "Аудио",
+                                        &["mp3", "flac", "m4a", "mp4", "aac", "ogg", "opus", "wav"],
+                                    )
+                                    .pick_files()
+                                    .await
+                                {
+                                    let paths =
+                                        files.into_iter().map(|f| f.path().to_path_buf()).collect();
+                                    ctx.dispatch(UiCommand::ImportLocalFiles { paths });
+                                    tab.set(LibraryTab::Local);
+                                }
+                            });
+                        },
+                        IconUpload { size: 14 }
+                        "Загрузить треки"
                     }
                     button {
                         class: "btn btn-secondary btn-sm",
@@ -114,9 +149,14 @@ pub fn LibraryView() -> Element {
                         onclick: move |_| tab.set(LibraryTab::YandexPlaylists),
                         "Плейлисты ЯМ ({cloud_playlists.len()})"
                     }
+                    button {
+                        class: if current_tab == LibraryTab::Local { "seg-tab active" } else { "seg-tab" },
+                        onclick: move |_| tab.set(LibraryTab::Local),
+                        "Локальные ({library.local_tracks.len()})"
+                    }
                 }
 
-                if current_tab == LibraryTab::Liked {
+                if current_tab == LibraryTab::Liked || current_tab == LibraryTab::Local {
                     div { style: "display: flex; align-items: center; gap: 8px;",
                         input {
                             class: "input-field",
@@ -125,20 +165,45 @@ pub fn LibraryView() -> Element {
                             value: "{filter_text}",
                             oninput: move |e| filter_text.set(e.value()),
                         }
-                        button {
-                            class: if pf.is_none() { "chip active" } else { "chip" },
-                            onclick: move |_| provider_filter.set(None),
-                            "Все"
-                        }
-                        button {
-                            class: if pf == Some(ProviderKind::Yandex) { "chip active" } else { "chip" },
-                            onclick: move |_| provider_filter.set(Some(ProviderKind::Yandex)),
-                            "ЯМ"
-                        }
-                        button {
-                            class: if pf == Some(ProviderKind::SoundCloud) { "chip active" } else { "chip" },
-                            onclick: move |_| provider_filter.set(Some(ProviderKind::SoundCloud)),
-                            "SC"
+                        if current_tab == LibraryTab::Liked {
+                            button {
+                                class: if pf.is_none() { "chip active" } else { "chip" },
+                                onclick: move |_| provider_filter.set(None),
+                                "Все"
+                            }
+                            button {
+                                class: if pf == Some(ProviderKind::Yandex) { "chip active" } else { "chip" },
+                                onclick: move |_| provider_filter.set(Some(ProviderKind::Yandex)),
+                                "ЯМ"
+                            }
+                            button {
+                                class: if pf == Some(ProviderKind::SoundCloud) { "chip active" } else { "chip" },
+                                onclick: move |_| provider_filter.set(Some(ProviderKind::SoundCloud)),
+                                "SC"
+                            }
+                            button {
+                                class: if pf == Some(ProviderKind::Local) { "chip active" } else { "chip" },
+                                onclick: move |_| provider_filter.set(Some(ProviderKind::Local)),
+                                "Лок"
+                            }
+                        } else {
+                            button {
+                                class: "btn btn-secondary btn-sm",
+                                onclick: move |_| {
+                                    spawn(async move {
+                                        if let Some(dir) = rfd::AsyncFileDialog::new()
+                                            .set_title("Выберите папку с музыкой")
+                                            .pick_folder()
+                                            .await
+                                        {
+                                            ctx.dispatch(UiCommand::ImportLocalFiles {
+                                                paths: vec![dir.path().to_path_buf()],
+                                            });
+                                        }
+                                    });
+                                },
+                                "Добавить папку"
+                            }
                         }
                     }
                 }
@@ -283,6 +348,65 @@ pub fn LibraryView() -> Element {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+                LibraryTab::Local => {
+                    if filtered_local.is_empty() {
+                        rsx! {
+                            div { class: "state-panel",
+                                IconMusic { size: 32 }
+                                h3 { "Локальных треков пока нет" }
+                                p { "Загрузите файлы MP3, FLAC, M4A, AAC, OGG, OPUS или WAV с вашего компьютера — они будут доступны без интернета и в гибридных плейлистах." }
+                                button {
+                                    class: "btn btn-primary",
+                                    onclick: move |_| {
+                                        spawn(async move {
+                                            if let Some(files) = rfd::AsyncFileDialog::new()
+                                                .set_title("Выберите аудиофайлы")
+                                                .add_filter(
+                                                    "Аудио",
+                                                    &["mp3", "flac", "m4a", "mp4", "aac", "ogg", "opus", "wav"],
+                                                )
+                                                .pick_files()
+                                                .await
+                                            {
+                                                let paths = files
+                                                    .into_iter()
+                                                    .map(|f| f.path().to_path_buf())
+                                                    .collect();
+                                                ctx.dispatch(UiCommand::ImportLocalFiles { paths });
+                                            }
+                                        });
+                                    },
+                                    IconUpload { size: 14 }
+                                    "Выбрать файлы"
+                                }
+                            }
+                        }
+                    } else {
+                        let play_all_queue = filtered_local.clone();
+                        rsx! {
+                            div { style: "display: flex; align-items: center; justify-content: flex-end; margin-bottom: 10px;",
+                                button {
+                                    class: "btn btn-primary btn-sm",
+                                    onclick: move |_| {
+                                        if let Some(first) = play_all_queue.first().cloned() {
+                                            ctx.dispatch(UiCommand::PlayTrack {
+                                                track: first,
+                                                context_queue: play_all_queue.clone(),
+                                                start_index: Some(0),
+                                            });
+                                        }
+                                    },
+                                    "Играть всё ({filtered_local.len()})"
+                                }
+                            }
+                            VirtualizedTrackList {
+                                tracks: filtered_local,
+                                viewport_height_px: 520.0,
+                                allow_remove_local: true,
                             }
                         }
                     }
