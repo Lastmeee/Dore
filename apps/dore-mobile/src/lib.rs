@@ -691,6 +691,7 @@ fn MobileTrackRow(track: UnifiedTrack, queue: Vec<UnifiedTrack>, index: usize) -
     let badge = match track.provider() {
         ProviderKind::Yandex => "ЯМ",
         ProviderKind::SoundCloud => "SC",
+        ProviderKind::Local => "ЛОК",
     };
 
     rsx! {
