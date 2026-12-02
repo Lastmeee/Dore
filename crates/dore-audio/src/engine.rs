@@ -27,7 +27,10 @@ use crate::chunk_store::{
     ChunkStore, ChunkStoreConfig, DEFAULT_DISK_CACHE_BYTES, DEFAULT_RAM_CACHE_BYTES,
 };
 use crate::decoder::{AudioDecoderSession, AudioError, DecodedStreamInfo};
-use crate::dsp::{DspResampler, GainAndLimiter, LoudnessMeter, compute_normalization_gain};
+use crate::dsp::{
+    DspResampler, EqualizerParams, GainAndLimiter, GraphicEqualizer, LoudnessMeter,
+    compute_normalization_gain,
+};
 use crate::fetcher::{
     DEFAULT_CHUNK_WAIT_TIMEOUT, NoopReResolver, ProgressiveStreamSession, StreamReResolver,
     StreamRuntimeHooks,
@@ -164,6 +167,8 @@ pub struct AudioEngineConfig {
     /// Maximum time the decoder blocks waiting for an uncached chunk/segment during an internet drop
     /// before failing the track (default `45s`).
     pub chunk_wait_timeout: Duration,
+    /// 10-band graphic equalizer settings.
+    pub equalizer: EqualizerParams,
 }
 
 impl Default for AudioEngineConfig {
@@ -178,6 +183,7 @@ impl Default for AudioEngineConfig {
             headless: false,
             watchdog_timeout: DEFAULT_WATCHDOG_TIMEOUT,
             chunk_wait_timeout: DEFAULT_CHUNK_WAIT_TIMEOUT,
+            equalizer: EqualizerParams::default(),
         }
     }
 }
@@ -200,6 +206,7 @@ enum EngineCommand {
     SetMuted(bool),
     SetNormalization(bool),
     SetCrossfadeMs(u32),
+    SetEqualizer(EqualizerParams),
     SetCacheLimitBytes(u64),
     ClearCache,
     UpdateNetClient(NetClient),
@@ -440,6 +447,11 @@ impl AudioEngineHandle {
     /// Sets crossfade duration in milliseconds (`0` = gapless only).
     pub fn set_crossfade_ms(&self, ms: u32) {
         let _ = self.cmd_tx.send(EngineCommand::SetCrossfadeMs(ms));
+    }
+
+    /// Updates 10-band graphic equalizer parameters live.
+    pub fn set_equalizer(&self, params: EqualizerParams) {
+        let _ = self.cmd_tx.send(EngineCommand::SetEqualizer(params));
     }
 
     /// Informs the analyzer whether the desktop window is visible (pauses FFT when minimized/hidden).
@@ -1252,6 +1264,7 @@ struct AudioEngineWorker {
     muted: bool,
     normalization_enabled: bool,
     crossfade_ms: u32,
+    equalizer: GraphicEqualizer,
     gain_stage: GainAndLimiter,
 
     raw_pcm_a: Vec<f32>,
@@ -1288,9 +1301,11 @@ impl AudioEngineWorker {
         let output_degraded_to_headless =
             !config.headless && output.as_ref().is_some_and(|o| o.device_name().is_none());
         let out_rate = output.as_ref().map_or(48_000, |o| o.sample_rate);
+        let out_ch = output.as_ref().map_or(2, |o| o.channels);
         let volume = config.initial_volume.clamp(0.0, 1.0);
         let normalization_enabled = config.normalization_enabled;
         let crossfade_ms = config.crossfade_ms;
+        let equalizer = GraphicEqualizer::new(out_rate, out_ch, config.equalizer.clone());
 
         Self {
             config,
@@ -1317,6 +1332,7 @@ impl AudioEngineWorker {
             muted: false,
             normalization_enabled,
             crossfade_ms,
+            equalizer,
             gain_stage: GainAndLimiter::new(volume, out_rate),
             raw_pcm_a: Vec::with_capacity(8192),
             raw_pcm_b: Vec::with_capacity(8192),
@@ -1462,6 +1478,9 @@ impl AudioEngineWorker {
             }
             EngineCommand::SetCrossfadeMs(ms) => {
                 self.crossfade_ms = ms;
+            }
+            EngineCommand::SetEqualizer(params) => {
+                self.equalizer.set_params(params);
             }
             EngineCommand::SetCacheLimitBytes(limit) => {
                 self.store.set_disk_limit_bytes(limit);
@@ -1640,6 +1659,7 @@ impl AudioEngineWorker {
 
         match seek_res {
             Some((_, Ok(_))) => {
+                self.equalizer.reset();
                 self.deck_start_output_frame = self.rt_state.played_frames.load(Ordering::Acquire);
                 self.total_pushed_frames = self.deck_start_output_frame;
                 self.rt_state.playing.store(was_playing, Ordering::Release);
@@ -1764,6 +1784,8 @@ impl AudioEngineWorker {
                 }
                 deck.staging_cursor = deck.staging_cursor.saturating_add(to_take);
 
+                self.equalizer.configure_format(out_rate, out_ch);
+                self.equalizer.process_in_place(&mut self.mix_buf, out_ch);
                 self.gain_stage
                     .process_in_place(&mut self.mix_buf, out_ch);
 
@@ -1864,9 +1886,14 @@ impl AudioEngineWorker {
                 let idx_b = deck_b.staging_cursor + f * out_ch + ch;
                 let sa = deck_a.staging_pcm.get(idx_a).copied().unwrap_or(0.0);
                 let sb = deck_b.staging_pcm.get(idx_b).copied().unwrap_or(0.0);
-                let mixed = crate::dsp::soft_limit_sample(sa * gain_a + sb * gain_b);
-                self.mix_buf.push(mixed);
+                self.mix_buf.push(sa * gain_a + sb * gain_b);
             }
+        }
+
+        self.equalizer.configure_format(out_rate, out_ch);
+        self.equalizer.process_in_place(&mut self.mix_buf, out_ch);
+        for s in &mut self.mix_buf {
+            *s = crate::dsp::soft_limit_sample(*s);
         }
 
         let samples_consumed = mix_frames.saturating_mul(out_ch);
@@ -2075,7 +2102,10 @@ impl AudioEngineWorker {
             None => "Устройство вывода отключено (ожидание подключения)".to_owned(),
         };
         let new_rate = new_output.as_ref().map_or(48_000, |o| o.sample_rate);
+        let new_ch = new_output.as_ref().map_or(2, |o| o.channels);
         self.output = new_output;
+        self.equalizer.configure_format(new_rate, new_ch);
+        self.equalizer.reset();
         self.gain_stage = GainAndLimiter::new(self.effective_target_gain(), new_rate);
 
         if let Some(deck) = &mut self.active_deck {
@@ -2189,6 +2219,7 @@ impl AudioEngineWorker {
         }
         self.crossfade = None;
         self.pending_transition = None;
+        self.equalizer.reset();
         self.report_buffering(false);
     }
 }

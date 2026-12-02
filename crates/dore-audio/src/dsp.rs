@@ -18,6 +18,301 @@ const LIMITER_THRESHOLD: f32 = 0.85;
 /// Soft-limiter ceiling strictly below `1.0` to guarantee zero digital clipping.
 const LIMITER_CEILING: f32 = 0.985;
 
+/// Number of bands in Dore's 10-band graphic equalizer.
+pub const EQ_BAND_COUNT: usize = 10;
+
+/// Center / shelf frequencies (Hz) for the 10-band graphic equalizer.
+pub const EQ_BAND_FREQUENCIES_HZ: [f32; EQ_BAND_COUNT] = [
+    32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+];
+
+/// Minimum equalizer gain in decibels.
+pub const EQ_MIN_GAIN_DB: f32 = -12.0;
+
+/// Maximum equalizer gain in decibels.
+pub const EQ_MAX_GAIN_DB: f32 = 12.0;
+
+/// Parameters for the 10-band graphic equalizer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EqualizerParams {
+    /// Whether the equalizer stage is enabled.
+    pub enabled: bool,
+    /// Preamp gain in dB (`-12.0..=+12.0`).
+    pub preamp_db: f32,
+    /// Per-band gain in dB (`-12.0..=+12.0`).
+    pub band_gains_db: [f32; EQ_BAND_COUNT],
+}
+
+impl Default for EqualizerParams {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            preamp_db: 0.0,
+            band_gains_db: [0.0; EQ_BAND_COUNT],
+        }
+    }
+}
+
+impl EqualizerParams {
+    /// Clamps finite gains into `[EQ_MIN_GAIN_DB, EQ_MAX_GAIN_DB]` and replaces non-finite values with `0.0`.
+    #[must_use]
+    pub fn sanitized(&self) -> Self {
+        let clamp_db = |v: f32| {
+            if v.is_finite() {
+                v.clamp(EQ_MIN_GAIN_DB, EQ_MAX_GAIN_DB)
+            } else {
+                0.0
+            }
+        };
+        let mut band_gains_db = [0.0; EQ_BAND_COUNT];
+        for (dst, &src) in band_gains_db.iter_mut().zip(self.band_gains_db.iter()) {
+            *dst = clamp_db(src);
+        }
+        Self {
+            enabled: self.enabled,
+            preamp_db: clamp_db(self.preamp_db),
+            band_gains_db,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BiquadCoeffs {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+}
+
+impl Default for BiquadCoeffs {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl BiquadCoeffs {
+    const IDENTITY: Self = Self {
+        b0: 1.0,
+        b1: 0.0,
+        b2: 0.0,
+        a1: 0.0,
+        a2: 0.0,
+    };
+
+    /// Computes Audio EQ Cookbook biquad coefficients for band `band_index`.
+    fn for_band(band_index: usize, freq_hz: f64, sample_rate: u32, gain_db: f32) -> Self {
+        if sample_rate == 0 || !gain_db.is_finite() || gain_db.abs() < 0.05 {
+            return Self::IDENTITY;
+        }
+        let fs = f64::from(sample_rate);
+        if freq_hz <= 0.0 || freq_hz >= fs * 0.475 {
+            return Self::IDENTITY;
+        }
+
+        let a = 10.0_f64.powf(f64::from(gain_db) / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * freq_hz / fs;
+        let cos_w0 = w0.cos();
+        let sin_w0 = w0.sin();
+
+        let (b0, b1, b2, a0, a1, a2) = if band_index == 0 {
+            // Low-shelf (S = 1.0)
+            let alpha = sin_w0 / 2.0 * std::f64::consts::SQRT_2;
+            let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+            (
+                a * ((a + 1.0) - (a - 1.0) * cos_w0 + two_sqrt_a_alpha),
+                2.0 * a * ((a - 1.0) - (a + 1.0) * cos_w0),
+                a * ((a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha),
+                (a + 1.0) + (a - 1.0) * cos_w0 + two_sqrt_a_alpha,
+                -2.0 * ((a - 1.0) + (a + 1.0) * cos_w0),
+                (a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha,
+            )
+        } else if band_index + 1 >= EQ_BAND_COUNT {
+            // High-shelf (S = 1.0)
+            let alpha = sin_w0 / 2.0 * std::f64::consts::SQRT_2;
+            let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+            (
+                a * ((a + 1.0) + (a - 1.0) * cos_w0 + two_sqrt_a_alpha),
+                -2.0 * a * ((a - 1.0) + (a + 1.0) * cos_w0),
+                a * ((a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha),
+                (a + 1.0) - (a - 1.0) * cos_w0 + two_sqrt_a_alpha,
+                2.0 * ((a - 1.0) - (a + 1.0) * cos_w0),
+                (a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha,
+            )
+        } else {
+            // Peaking EQ (Q = 1.414)
+            let q = 1.414_f64;
+            let alpha = sin_w0 / (2.0 * q);
+            (
+                1.0 + alpha * a,
+                -2.0 * cos_w0,
+                1.0 - alpha * a,
+                1.0 + alpha / a,
+                -2.0 * cos_w0,
+                1.0 - alpha / a,
+            )
+        };
+
+        if a0.abs() < 1e-12 || !a0.is_finite() {
+            return Self::IDENTITY;
+        }
+        let inv_a0 = 1.0 / a0;
+        Self {
+            b0: b0 * inv_a0,
+            b1: b1 * inv_a0,
+            b2: b2 * inv_a0,
+            a1: a1 * inv_a0,
+            a2: a2 * inv_a0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct BiquadState {
+    z1: f64,
+    z2: f64,
+}
+
+impl BiquadState {
+    #[inline]
+    fn process(&mut self, x: f64, c: &BiquadCoeffs) -> f64 {
+        let y = c.b0 * x + self.z1;
+        let mut next_z1 = c.b1 * x - c.a1 * y + self.z2;
+        let mut next_z2 = c.b2 * x - c.a2 * y;
+        if next_z1.abs() < 1e-25 {
+            next_z1 = 0.0;
+        }
+        if next_z2.abs() < 1e-25 {
+            next_z2 = 0.0;
+        }
+        self.z1 = next_z1;
+        self.z2 = next_z2;
+        y
+    }
+}
+
+/// 10-band biquad graphic equalizer operating on interleaved PCM frames before the soft limiter.
+pub struct GraphicEqualizer {
+    sample_rate: u32,
+    channels: usize,
+    params: EqualizerParams,
+    preamp_linear: f32,
+    coeffs: [BiquadCoeffs; EQ_BAND_COUNT],
+    band_active: [bool; EQ_BAND_COUNT],
+    states: Vec<[BiquadState; EQ_BAND_COUNT]>,
+}
+
+impl GraphicEqualizer {
+    /// Creates a new [`GraphicEqualizer`] for `(sample_rate, channels)`.
+    #[must_use]
+    pub fn new(sample_rate: u32, channels: usize, params: EqualizerParams) -> Self {
+        let sample_rate = sample_rate.max(8_000);
+        let channels = channels.max(1);
+        let mut eq = Self {
+            sample_rate,
+            channels,
+            params: EqualizerParams::default(),
+            preamp_linear: 1.0,
+            coeffs: [BiquadCoeffs::IDENTITY; EQ_BAND_COUNT],
+            band_active: [false; EQ_BAND_COUNT],
+            states: vec![[BiquadState::default(); EQ_BAND_COUNT]; channels],
+        };
+        eq.set_params(params);
+        eq
+    }
+
+    /// Updates equalizer parameters without clearing filter delay lines (click-free live edits).
+    pub fn set_params(&mut self, params: EqualizerParams) {
+        let clean = params.sanitized();
+        self.preamp_linear = if clean.preamp_db.abs() < 0.05 {
+            1.0
+        } else {
+            10.0_f32.powf(clean.preamp_db / 20.0)
+        };
+        self.params = clean;
+        self.recompute_coeffs();
+    }
+
+    /// Recomputes coefficients and resizes channel state only when format changes.
+    pub fn configure_format(&mut self, sample_rate: u32, channels: usize) {
+        let sample_rate = sample_rate.max(8_000);
+        let channels = channels.max(1);
+        if self.sample_rate == sample_rate && self.channels == channels {
+            return;
+        }
+        self.sample_rate = sample_rate;
+        self.channels = channels;
+        self.states = vec![[BiquadState::default(); EQ_BAND_COUNT]; channels];
+        self.recompute_coeffs();
+    }
+
+    /// Zeros all biquad filter delay lines (e.g. on seek or track switch).
+    pub fn reset(&mut self) {
+        for ch_states in &mut self.states {
+            for st in ch_states.iter_mut() {
+                *st = BiquadState::default();
+            }
+        }
+    }
+
+    /// Returns `true` when the equalizer is enabled and at least one band or preamp is non-flat.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.params.enabled
+            && (self.params.preamp_db.abs() >= 0.05 || self.band_active.iter().any(|&a| a))
+    }
+
+    /// Processes interleaved PCM samples in place.
+    pub fn process_in_place(&mut self, samples: &mut [f32], channels: usize) {
+        if !self.is_active() || channels == 0 || samples.is_empty() {
+            return;
+        }
+        if self.states.len() != channels {
+            self.channels = channels;
+            self.states = vec![[BiquadState::default(); EQ_BAND_COUNT]; channels];
+        }
+        let preamp = f64::from(self.preamp_linear);
+        for frame in samples.chunks_mut(channels) {
+            for (sample, ch_states) in frame.iter_mut().zip(self.states.iter_mut()) {
+                let mut x = if sample.is_finite() {
+                    f64::from(*sample) * preamp
+                } else {
+                    0.0
+                };
+                for ((st, coeff), &active) in ch_states
+                    .iter_mut()
+                    .zip(self.coeffs.iter())
+                    .zip(self.band_active.iter())
+                {
+                    if active {
+                        x = st.process(x, coeff);
+                    }
+                }
+                let out = x as f32;
+                *sample = if out.is_finite() { out } else { 0.0 };
+            }
+        }
+    }
+
+    fn recompute_coeffs(&mut self) {
+        for (idx, ((&freq, &gain_db), (coeff_out, active_out))) in EQ_BAND_FREQUENCIES_HZ
+            .iter()
+            .zip(self.params.band_gains_db.iter())
+            .zip(self.coeffs.iter_mut().zip(self.band_active.iter_mut()))
+            .enumerate()
+        {
+            let active = gain_db.abs() >= 0.05
+                && f64::from(freq) < f64::from(self.sample_rate) * 0.475;
+            *active_out = active;
+            *coeff_out = if active {
+                BiquadCoeffs::for_band(idx, f64::from(freq), self.sample_rate, gain_db)
+            } else {
+                BiquadCoeffs::IDENTITY
+            };
+        }
+    }
+}
+
 /// Computes linear gain from optional EBU R128 loudness metadata and normalization toggle.
 #[must_use]
 pub fn compute_normalization_gain(loudness: Option<Loudness>, enabled: bool) -> f32 {
@@ -455,7 +750,7 @@ fn linear_resample_fallback(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 
@@ -511,5 +806,108 @@ mod tests {
         );
         let peak = collected.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
         assert!(peak > 0.35 && peak < 0.65, "unexpected peak: {peak}");
+    }
+
+    fn generate_sine_stereo(freq_hz: f32, sample_rate: u32, frames: usize, amp: f32) -> Vec<f32> {
+        let mut out = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let t = (i as f32) / (sample_rate as f32);
+            let s = (2.0 * std::f32::consts::PI * freq_hz * t).sin() * amp;
+            out.push(s);
+            out.push(s);
+        }
+        out
+    }
+
+    fn rms(samples: &[f32]) -> f32 {
+        let sum: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+        ((sum / (samples.len().max(1) as f64)).sqrt()) as f32
+    }
+
+    #[test]
+    fn equalizer_disabled_and_flat_pass_samples_untouched() {
+        let src = generate_sine_stereo(1000.0, 48_000, 2048, 0.25);
+
+        let mut eq_off = GraphicEqualizer::new(48_000, 2, EqualizerParams::default());
+        let mut buf_off = src.clone();
+        eq_off.process_in_place(&mut buf_off, 2);
+        assert_eq!(buf_off, src);
+
+        let mut eq_flat = GraphicEqualizer::new(
+            48_000,
+            2,
+            EqualizerParams {
+                enabled: true,
+                preamp_db: 0.0,
+                band_gains_db: [0.0; EQ_BAND_COUNT],
+            },
+        );
+        let mut buf_flat = src.clone();
+        eq_flat.process_in_place(&mut buf_flat, 2);
+        assert_eq!(buf_flat, src);
+    }
+
+    #[test]
+    fn equalizer_boosts_and_attenuates_target_band() {
+        let mut gains_boost = [0.0; EQ_BAND_COUNT];
+        gains_boost[5] = 12.0; // 1000 Hz
+        let mut eq_boost = GraphicEqualizer::new(
+            48_000,
+            2,
+            EqualizerParams {
+                enabled: true,
+                preamp_db: 0.0,
+                band_gains_db: gains_boost,
+            },
+        );
+
+        let sine_1k = generate_sine_stereo(1000.0, 48_000, 9600, 0.1);
+        let in_rms = rms(&sine_1k[4800..]);
+        let mut boosted = sine_1k.clone();
+        eq_boost.process_in_place(&mut boosted, 2);
+        let boosted_rms = rms(&boosted[4800..]);
+        let boost_db = 20.0 * (boosted_rms / in_rms).log10();
+        assert!(boost_db > 8.0, "expected > +8 dB boost at 1kHz, got {boost_db:.2} dB");
+
+        // 64 Hz should remain largely unaffected
+        eq_boost.reset();
+        let sine_64 = generate_sine_stereo(64.0, 48_000, 9600, 0.1);
+        let in_64_rms = rms(&sine_64[4800..]);
+        let mut untouched = sine_64;
+        eq_boost.process_in_place(&mut untouched, 2);
+        let out_64_rms = rms(&untouched[4800..]);
+        let delta_64_db = 20.0 * (out_64_rms / in_64_rms).log10();
+        assert!(delta_64_db.abs() < 1.5, "expected 64 Hz within +-1.5 dB, got {delta_64_db:.2} dB");
+
+        // Attenuate -12 dB at 1 kHz
+        let mut gains_cut = [0.0; EQ_BAND_COUNT];
+        gains_cut[5] = -12.0;
+        let mut eq_cut = GraphicEqualizer::new(
+            48_000,
+            2,
+            EqualizerParams {
+                enabled: true,
+                preamp_db: 0.0,
+                band_gains_db: gains_cut,
+            },
+        );
+        let mut cut = sine_1k;
+        eq_cut.process_in_place(&mut cut, 2);
+        let cut_rms = rms(&cut[4800..]);
+        let cut_db = 20.0 * (cut_rms / in_rms).log10();
+        assert!(cut_db < -8.0, "expected < -8 dB cut at 1kHz, got {cut_db:.2} dB");
+    }
+
+    #[test]
+    fn equalizer_handles_live_param_updates_and_non_finite_samples() {
+        let mut eq = GraphicEqualizer::new(48_000, 2, EqualizerParams::default());
+        let mut buf = vec![f32::NAN, f32::INFINITY, -0.5, 0.5];
+        eq.set_params(EqualizerParams {
+            enabled: true,
+            preamp_db: 99.0,
+            band_gains_db: [24.0; EQ_BAND_COUNT],
+        });
+        eq.process_in_place(&mut buf, 2);
+        assert!(buf.iter().all(|s| s.is_finite()));
     }
 }
