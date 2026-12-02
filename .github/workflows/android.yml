@@ -137,7 +137,49 @@ jobs:
 
       - name: Build Android APK
         working-directory: apps/dore-mobile
-        run: dx bundle --android --package-types apk --release
+        run: dx bundle --android --target aarch64-linux-android --package-types apk --release
+
+      - name: Inject Dore launcher icons and rebuild APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          GRADLE_DIR="$(dirname "$(find target/dx/dore-mobile -type f -name gradlew | head -n 1)")"
+          test -d "$GRADLE_DIR"
+          RES_DIR="$GRADLE_DIR/app/src/main/res"
+          echo "Using Gradle project at: $GRADLE_DIR"
+
+          rm -f "$RES_DIR"/mipmap-anydpi-v26/ic_launcher*.xml \
+                "$RES_DIR"/mipmap-*/ic_launcher*.webp \
+                "$RES_DIR"/drawable*/ic_launcher*.xml \
+                "$RES_DIR"/drawable*/'$ic_launcher'*
+
+          if ! python3 -c "import PIL" >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq python3-pil
+          fi
+
+          python3 - "$RES_DIR" <<'PY'
+          import os, sys
+          from PIL import Image
+
+          res_dir = sys.argv[1]
+          src = Image.open("apps/dore-mobile/assets/icon.png").convert("RGBA")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder, px in sizes.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              resized = src.resize((px, px), Image.Resampling.LANCZOS)
+              resized.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
+              resized.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
+          PY
+
+          (cd "$GRADLE_DIR" && ./gradlew assembleDebug)
 
       - name: Align, sign, and stage DoreMobile APK
         shell: bash
@@ -181,6 +223,8 @@ jobs:
               "$ALIGNED_APK"
           fi
 
+          unzip -l "$OUT_APK" | grep -q "lib/arm64-v8a/libmain.so"
+          unzip -l "$OUT_APK" | grep -q "ic_launcher.png"
           "$APKSIGNER" verify --print-certs "$OUT_APK"
           sha256sum "$OUT_APK"
 
