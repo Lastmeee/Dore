@@ -1798,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "dore-audio"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "aes",
  "async-trait",
@@ -1829,7 +1829,7 @@ dependencies = [
 
 [[package]]
 name = "dore-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1851,7 +1851,7 @@ dependencies = [
 
 [[package]]
 name = "dore-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1879,7 +1879,7 @@ dependencies = [
 
 [[package]]
 name = "dore-desktop"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "dioxus",
  "dore-audio",
@@ -1901,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "dore-domain"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1912,7 +1912,7 @@ dependencies = [
 
 [[package]]
 name = "dore-mobile"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "dioxus",
  "dore-audio",
@@ -1924,14 +1924,16 @@ dependencies = [
  "dore-provider-yandex",
  "dore-search",
  "dore-storage",
+ "serde_json",
  "tokio",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]
 name = "dore-net"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "bytes",
  "dore-domain",
@@ -1951,7 +1953,7 @@ dependencies = [
 
 [[package]]
 name = "dore-platform"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "directories",
@@ -1971,7 +1973,7 @@ dependencies = [
 
 [[package]]
 name = "dore-provider-sc"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1989,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "dore-provider-yandex"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "aes",
  "async-trait",
@@ -2015,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "dore-search"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "dore-domain",
@@ -2027,7 +2029,7 @@ dependencies = [
 
 [[package]]
 name = "dore-storage"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "dore-domain",

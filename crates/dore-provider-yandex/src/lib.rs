@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod crypto;
+pub mod device_auth;
 pub mod dto;
 pub mod provider;
 
@@ -13,6 +14,11 @@ pub use config::{
 pub use crypto::{
     ENCRAW_DEFAULT_IV, build_direct_download_url, decode_encraw_key_hex,
     decrypt_aes128_ctr_at_offset, sign_get_file_info,
+};
+pub use device_auth::{
+    DeviceCodeSession, DeviceTokenPoll, YANDEX_OAUTH_BASE_URL, YANDEX_OAUTH_CLIENT_ID,
+    YANDEX_OAUTH_CLIENT_SECRET, YandexDeviceAuthClient, format_user_code_display,
+    parse_device_poll_error,
 };
 pub use dto::normalize_yandex_image_uri;
 pub use provider::{YandexMusicProvider, YandexPlaylistUrl, parse_yandex_playlist_url};

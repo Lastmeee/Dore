@@ -195,7 +195,7 @@ jobs:
           APKSIGNER="$BUILD_TOOLS/apksigner"
 
           mkdir -p dist
-          OUT_APK="dist/DoreMobile_1.0.0_arm64.apk"
+          OUT_APK="dist/DoreMobile_1.1.0_arm64.apk"
 
           if "$APKSIGNER" verify "$RAW_APK" >/dev/null 2>&1; then
             echo "APK is already signed."
@@ -232,5 +232,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dore-mobile-apk
-          path: dist/DoreMobile_1.0.0_arm64.apk
+          path: dist/DoreMobile_1.1.0_arm64.apk
           if-no-files-found: error
