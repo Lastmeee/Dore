@@ -5,7 +5,8 @@ use dore_core::{LoadStatus, UiCommand};
 use dore_domain::{PlaylistOrigin, ProviderKind};
 
 use crate::components::icons::{
-    IconCloud, IconHeart, IconLayers, IconLink, IconMusic, IconPlus, IconRefresh, IconUpload,
+    IconCloud, IconDownload, IconHeart, IconLayers, IconLink, IconMusic, IconPlus, IconRefresh,
+    IconUpload,
 };
 use crate::components::VirtualizedTrackList;
 use crate::state::{AppRoute, UiContext};
@@ -16,6 +17,15 @@ enum LibraryTab {
     HybridPlaylists,
     YandexPlaylists,
     Local,
+    Offline,
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.2} ГБ", (bytes as f64) / (1024.0 * 1024.0 * 1024.0))
+    } else {
+        format!("{:.1} МБ", (bytes as f64) / (1024.0 * 1024.0))
+    }
 }
 
 #[component]
@@ -70,9 +80,20 @@ pub fn LibraryView() -> Element {
         })
         .cloned()
         .collect();
+    let filtered_offline: Vec<_> = library
+        .offline_tracks
+        .iter()
+        .filter(|t| {
+            query_lower.is_empty()
+                || t.title.to_lowercase().contains(&query_lower)
+                || t.artists_display().to_lowercase().contains(&query_lower)
+        })
+        .cloned()
+        .collect();
 
     let is_virtualized_likes = (current_tab == LibraryTab::Liked && filtered_likes.len() >= 60)
-        || (current_tab == LibraryTab::Local && filtered_local.len() >= 60);
+        || (current_tab == LibraryTab::Local && filtered_local.len() >= 60)
+        || (current_tab == LibraryTab::Offline && filtered_offline.len() >= 60);
 
     rsx! {
         div { class: if is_virtualized_likes { "view-enter view-fill" } else { "view-enter" },
@@ -154,9 +175,17 @@ pub fn LibraryView() -> Element {
                         onclick: move |_| tab.set(LibraryTab::Local),
                         "Локальные ({library.local_tracks.len()})"
                     }
+                    button {
+                        class: if current_tab == LibraryTab::Offline { "seg-tab active" } else { "seg-tab" },
+                        onclick: move |_| tab.set(LibraryTab::Offline),
+                        "Офлайн ({library.offline_tracks.len()})"
+                    }
                 }
 
-                if current_tab == LibraryTab::Liked || current_tab == LibraryTab::Local {
+                if current_tab == LibraryTab::Liked
+                    || current_tab == LibraryTab::Local
+                    || current_tab == LibraryTab::Offline
+                {
                     div { style: "display: flex; align-items: center; gap: 8px;",
                         input {
                             class: "input-field",
@@ -186,7 +215,7 @@ pub fn LibraryView() -> Element {
                                 onclick: move |_| provider_filter.set(Some(ProviderKind::Local)),
                                 "Лок"
                             }
-                        } else {
+                        } else if current_tab == LibraryTab::Local {
                             button {
                                 class: "btn btn-secondary btn-sm",
                                 onclick: move |_| {
@@ -203,6 +232,15 @@ pub fn LibraryView() -> Element {
                                     });
                                 },
                                 "Добавить папку"
+                            }
+                        } else if !library.offline_tracks.is_empty() {
+                            span { class: "tabular-nums", style: "font-size: 12px; color: var(--ink-secondary);",
+                                "{format_bytes(library.offline_total_bytes)}"
+                            }
+                            button {
+                                class: "btn btn-danger btn-sm",
+                                onclick: move |_| ctx.dispatch(UiCommand::ClearAllOfflineDownloads),
+                                "Очистить загрузки"
                             }
                         }
                     }
@@ -407,6 +445,40 @@ pub fn LibraryView() -> Element {
                                 tracks: filtered_local,
                                 viewport_height_px: 520.0,
                                 allow_remove_local: true,
+                            }
+                        }
+                    }
+                }
+                LibraryTab::Offline => {
+                    if filtered_offline.is_empty() {
+                        rsx! {
+                            div { class: "state-panel",
+                                IconDownload { size: 32 }
+                                h3 { "Офлайн-загрузок пока нет" }
+                                p { "Нажмите иконку скачивания на любом треке или кнопку «Скачать офлайн» в плейлисте, чтобы слушать музыку без интернета." }
+                            }
+                        }
+                    } else {
+                        let play_all_queue = filtered_offline.clone();
+                        rsx! {
+                            div { style: "display: flex; align-items: center; justify-content: flex-end; margin-bottom: 10px;",
+                                button {
+                                    class: "btn btn-primary btn-sm",
+                                    onclick: move |_| {
+                                        if let Some(first) = play_all_queue.first().cloned() {
+                                            ctx.dispatch(UiCommand::PlayTrack {
+                                                track: first,
+                                                context_queue: play_all_queue.clone(),
+                                                start_index: Some(0),
+                                            });
+                                        }
+                                    },
+                                    "Играть всё ({filtered_offline.len()})"
+                                }
+                            }
+                            VirtualizedTrackList {
+                                tracks: filtered_offline,
+                                viewport_height_px: 520.0,
                             }
                         }
                     }

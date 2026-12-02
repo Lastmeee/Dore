@@ -16,6 +16,7 @@ pub mod fetcher;
 pub mod hls;
 pub mod http_source;
 pub mod metadata;
+pub mod offline;
 pub mod player;
 
 pub use analyzer::{FFT_SIZE, SPECTRUM_BANDS, SpectrumAnalyzer, SpectrumSnapshot};
@@ -44,4 +45,5 @@ pub use metadata::{
     LocalTrackMetadata, SUPPORTED_LOCAL_AUDIO_EXTENSIONS, is_supported_local_audio_path,
     probe_local_audio_file,
 };
+pub use offline::{OfflineDownloadResult, download_resolved_stream_to_file, offline_file_extension};
 pub use player::{PlayOptions, PlaybackReport, play_session_blocking};

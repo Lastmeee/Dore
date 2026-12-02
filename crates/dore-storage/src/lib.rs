@@ -20,7 +20,7 @@ pub use outbox::{
     LikeCoalesceDecision, MAX_OUTBOX_RETRIES, OutboxActionType, OutboxEntry, OutboxPayload,
     OutboxStatus, decide_like_coalesce, outbox_backoff_secs,
 };
-pub use repo::LocalTrackRecord;
+pub use repo::{LocalTrackRecord, OfflineDownloadRecord};
 
 #[cfg(test)]
 #[allow(
@@ -307,5 +307,36 @@ mod tests {
         assert!(storage.remove_local_track(uri.clone()).await.unwrap());
         assert!(storage.list_local_tracks().await.unwrap().is_empty());
         assert!(storage.get_local_track_path(uri).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn offline_downloads_crud_and_total_bytes_work() {
+        let storage = Storage::open_in_memory().unwrap();
+        let t1 = sample_yandex_track("801", "Offline One", "Artist");
+        let rec = OfflineDownloadRecord {
+            track_uri: t1.uri.clone(),
+            file_path: std::path::PathBuf::from("C:/offline/ym_801.flac"),
+            file_size_bytes: 5_242_880,
+            codec: "FLAC".to_owned(),
+            container: "flac".to_owned(),
+            bitrate_kbps: Some(1000),
+            quality: "lossless".to_owned(),
+            downloaded_at: Utc::now(),
+        };
+        storage.upsert_offline_download(t1.clone(), rec).await.unwrap();
+
+        assert_eq!(storage.offline_storage_total_bytes().await.unwrap(), 5_242_880);
+        let list = storage.list_offline_tracks().await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].uri, t1.uri);
+        assert!(storage.get_offline_download(t1.uri.clone()).await.unwrap().is_some());
+
+        let removed_path = storage.delete_offline_download(t1.uri.clone()).await.unwrap();
+        assert_eq!(
+            removed_path,
+            Some(std::path::PathBuf::from("C:/offline/ym_801.flac"))
+        );
+        assert_eq!(storage.offline_storage_total_bytes().await.unwrap(), 0);
+        assert!(storage.list_offline_tracks().await.unwrap().is_empty());
     }
 }

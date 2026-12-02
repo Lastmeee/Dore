@@ -813,3 +813,95 @@ async fn dore_core_pauses_after_three_consecutive_failures_and_persists_queue_ac
         core.shutdown();
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn offline_downloaded_track_plays_without_network_providers() {
+    let fixture =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/audio/tone.flac");
+    assert!(fixture.is_file(), "missing fixture: {}", fixture.display());
+
+    let storage = Storage::open_in_memory().unwrap();
+    let track = UnifiedTrack {
+        uri: TrackUri::yandex("off-1").unwrap(),
+        title: "Offline Tone".to_owned(),
+        artists: vec![Artist::named("Test")],
+        album: None,
+        duration_ms: 2_000,
+        artwork_url: None,
+        isrc: None,
+        explicit: false,
+        popularity: None,
+        availability: TrackAvailability::Available,
+        loudness: None,
+    };
+    storage
+        .upsert_offline_download(
+            track.clone(),
+            dore_storage::OfflineDownloadRecord {
+                track_uri: track.uri.clone(),
+                file_path: fixture,
+                file_size_bytes: 12_345,
+                codec: "FLAC".to_owned(),
+                container: "flac".to_owned(),
+                bitrate_kbps: Some(1000),
+                quality: "lossless".to_owned(),
+                downloaded_at: Utc::now(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let net = NetClient::new(NetClientConfig::default()).unwrap();
+    let core = DoreCore::spawn(
+        DoreCoreDependencies {
+            providers: ProviderBundle {
+                net,
+                yandex_music: None,
+                yandex_auth: None,
+                yandex_library: None,
+                yandex_wave: None,
+                yandex_playlist_import: None,
+                soundcloud: None,
+                sc_playlist_import: None,
+                search: Arc::new(SearchAggregator::new(Vec::new(), SearchConfig::default())),
+            },
+            storage,
+            credentials: CredentialStore::memory_only(None),
+            media_controls: PlatformMediaControls::disabled(),
+            proxy_rebuild: None,
+            sc_client_id_getter: None,
+            sc_client_id_invalidator: None,
+            on_acknowledge_crash_report: None,
+        },
+        DoreCoreConfig {
+            audio_config: AudioEngineConfig {
+                headless: true,
+                ..AudioEngineConfig::default()
+            },
+            ..DoreCoreConfig::default()
+        },
+    )
+    .unwrap();
+
+    let mut app_rx = core.subscribe_app_state();
+    core.send(UiCommand::PlayTrack {
+        track: track.clone(),
+        context_queue: vec![track],
+        start_index: Some(0),
+    })
+    .unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    while app_rx.borrow().playback != PlaybackStatus::Playing
+        && tokio::time::Instant::now() < deadline
+    {
+        let _ = tokio::time::timeout(Duration::from_millis(50), app_rx.changed()).await;
+    }
+
+    assert_eq!(app_rx.borrow().playback, PlaybackStatus::Playing);
+    assert_eq!(
+        app_rx.borrow().active_codec_label.as_deref(),
+        Some("ОФЛАЙН · FLAC")
+    );
+    core.shutdown();
+}

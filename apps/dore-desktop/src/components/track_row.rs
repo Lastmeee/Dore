@@ -7,8 +7,8 @@ use dore_core::{PlaybackStatus, UiCommand};
 use dore_domain::{ProviderKind, TrackAvailability, UnifiedTrack};
 
 use crate::components::icons::{
-    IconArrowDown, IconArrowUp, IconHeart, IconMusic, IconPause, IconPlay, IconPlus, IconQueue,
-    IconTrash,
+    IconArrowDown, IconArrowUp, IconCheck, IconDownload, IconHeart, IconMusic, IconPause,
+    IconPlay, IconPlus, IconQueue, IconTrash,
 };
 use crate::state::{UiContext, format_duration_ms};
 
@@ -65,6 +65,8 @@ pub fn TrackRow(
         .is_some_and(|cur| cur.uri == track.uri);
     let is_playing = is_current && app.playback == PlaybackStatus::Playing;
     let is_liked = app.library.liked_uris.contains(&track.uri);
+    let is_offline = app.library.offline_uris.contains(&track.uri);
+    let dl_pct = app.library.downloading_uris.get(&track.uri).copied();
     drop(app);
 
     let unavailable_reason = match track.availability {
@@ -190,6 +192,40 @@ pub fn TrackRow(
                         }
                     },
                     IconHeart { size: 15, filled: is_liked }
+                }
+
+                if let Some(pct) = dl_pct {
+                    span { class: "offline-progress-pill", "{pct}%" }
+                } else if is_offline {
+                    button {
+                        class: "icon-btn offline-btn downloaded",
+                        style: "width: 30px; height: 30px;",
+                        title: "Скачан офлайн — нажмите, чтобы удалить",
+                        onclick: {
+                            let uri = track.uri.clone();
+                            move |e| {
+                                e.stop_propagation();
+                                ctx.dispatch(UiCommand::RemoveOfflineTrack(uri.clone()));
+                            }
+                        },
+                        IconCheck { size: 14 }
+                    }
+                } else if track.provider() != ProviderKind::Local
+                    && track.availability.is_full_track()
+                {
+                    button {
+                        class: "icon-btn offline-btn",
+                        style: "width: 30px; height: 30px;",
+                        title: "Скачать для офлайн-прослушивания",
+                        onclick: {
+                            let t = track.clone();
+                            move |e| {
+                                e.stop_propagation();
+                                ctx.dispatch(UiCommand::DownloadTrackOffline(t.clone()));
+                            }
+                        },
+                        IconDownload { size: 14 }
+                    }
                 }
 
                 button {

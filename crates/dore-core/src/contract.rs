@@ -3,7 +3,7 @@
 //! Block B (`dore-desktop`) talks exclusively through [`CoreHandle`] so that Block C (`dore-core`
 //! real runtime) replaces [`crate::MockCore`] with zero screen rewrites.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use dore_domain::{
@@ -217,6 +217,14 @@ pub enum UiCommand {
     },
     /// Removes a local audio track from the Dore library (does not delete the file on disk).
     RemoveLocalTrack(TrackUri),
+    /// Downloads a single track for offline playback.
+    DownloadTrackOffline(UnifiedTrack),
+    /// Queues all available non-downloaded tracks in a playlist for offline playback.
+    DownloadPlaylistOffline(String),
+    /// Deletes a single offline-downloaded track from disk and database.
+    RemoveOfflineTrack(TrackUri),
+    /// Deletes all offline-downloaded tracks from disk and database.
+    ClearAllOfflineDownloads,
 
     // --- Settings, Lifecycle & Diagnostics ---
     /// Persists updated user settings.
@@ -399,6 +407,14 @@ pub struct LibraryState {
     pub recent_tracks: Vec<UnifiedTrack>,
     /// Imported local audio tracks on disk.
     pub local_tracks: Vec<UnifiedTrack>,
+    /// Tracks downloaded for offline playback (most recently downloaded first).
+    pub offline_tracks: Vec<UnifiedTrack>,
+    /// Fast lookup set of offline-downloaded track URIs.
+    pub offline_uris: HashSet<TrackUri>,
+    /// Active offline download progress (`0..=100`%) keyed by track URI.
+    pub downloading_uris: HashMap<TrackUri, u8>,
+    /// Total bytes used by all offline-downloaded tracks on disk.
+    pub offline_total_bytes: u64,
     /// Number of unsent local mutations queued in outbox.
     pub sync_pending_count: usize,
     /// Status of importing a playlist by URL.

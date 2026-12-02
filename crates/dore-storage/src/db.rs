@@ -618,6 +618,51 @@ impl Storage {
         self.write(move |conn| repo::remove_local_track(conn, &track_uri))
             .await
     }
+
+    /// Inserts or updates an offline download record.
+    pub async fn upsert_offline_download(
+        &self,
+        track: UnifiedTrack,
+        record: repo::OfflineDownloadRecord,
+    ) -> Result<(), StorageError> {
+        self.write(move |conn| repo::upsert_offline_download(conn, &track, &record))
+            .await
+    }
+
+    /// Fetches an offline download record by `track_uri`.
+    pub async fn get_offline_download(
+        &self,
+        track_uri: TrackUri,
+    ) -> Result<Option<repo::OfflineDownloadRecord>, StorageError> {
+        self.read(move |conn| repo::get_offline_download(conn, &track_uri))
+            .await
+    }
+
+    /// Lists all offline-downloaded tracks.
+    pub async fn list_offline_tracks(&self) -> Result<Vec<UnifiedTrack>, StorageError> {
+        self.read(repo::list_offline_tracks).await
+    }
+
+    /// Deletes an offline download record and returns its file path if present.
+    pub async fn delete_offline_download(
+        &self,
+        track_uri: TrackUri,
+    ) -> Result<Option<std::path::PathBuf>, StorageError> {
+        self.write(move |conn| repo::delete_offline_download(conn, &track_uri))
+            .await
+    }
+
+    /// Clears all offline download records and returns their file paths.
+    pub async fn clear_all_offline_downloads(
+        &self,
+    ) -> Result<Vec<std::path::PathBuf>, StorageError> {
+        self.write(|conn| repo::clear_all_offline_downloads(conn)).await
+    }
+
+    /// Returns total bytes used by offline downloads.
+    pub async fn offline_storage_total_bytes(&self) -> Result<u64, StorageError> {
+        self.read(repo::offline_storage_total_bytes).await
+    }
 }
 
 fn open_and_verify_rw(db_path: &Path) -> Result<Connection, StorageError> {
