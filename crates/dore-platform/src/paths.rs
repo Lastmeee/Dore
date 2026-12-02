@@ -35,6 +35,15 @@ impl AppPaths {
             return Self::from_root(PathBuf::from(root));
         }
 
+        #[cfg(target_os = "android")]
+        {
+            if let Some(android_root) = detect_android_files_dir() {
+                return Self::from_root(android_root);
+            }
+            return Self::from_root(std::env::temp_dir().join("dore"));
+        }
+
+        #[cfg(not(target_os = "android"))]
         if let Some(proj) = ProjectDirs::from("app", "dore", "dore") {
             let config_dir = proj.config_dir().to_path_buf();
             let data_dir = proj.data_dir().to_path_buf();
@@ -104,6 +113,22 @@ impl AppPaths {
     #[must_use]
     pub fn database_file(&self) -> PathBuf {
         self.data_dir.join("dore.db")
+    }
+}
+
+#[cfg(target_os = "android")]
+fn detect_android_files_dir() -> Option<PathBuf> {
+    let raw = fs::read("/proc/self/cmdline").ok()?;
+    let pkg_bytes = raw.split(|&b| b == 0).next()?;
+    let pkg = std::str::from_utf8(pkg_bytes).ok()?.trim();
+    if pkg.is_empty() || !pkg.contains('.') || pkg.contains('/') {
+        return None;
+    }
+    let files_dir = PathBuf::from("/data/data").join(pkg).join("files");
+    if fs::create_dir_all(&files_dir).is_ok() {
+        Some(files_dir)
+    } else {
+        None
     }
 }
 
