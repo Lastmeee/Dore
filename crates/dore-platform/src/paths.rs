@@ -20,13 +20,19 @@ pub struct AppPaths {
 
 impl AppPaths {
     /// Resolves OS-standard directories for Dore via `directories::ProjectDirs`
-    /// (honoring `DORE_DATA_ROOT` when explicitly set for portable/isolated runs).
+    /// (honoring `DORE_ANDROID_DATA_DIR` / `DORE_DATA_ROOT` when explicitly set).
     #[must_use]
     pub fn resolve() -> Self {
+        if let Some(root) = std::env::var_os("DORE_ANDROID_DATA_DIR")
+            && !root.is_empty()
+        {
+            return Self::from_root(PathBuf::from(root));
+        }
+
         if let Some(root) = std::env::var_os("DORE_DATA_ROOT")
             && !root.is_empty()
         {
-            return Self::in_root(PathBuf::from(root));
+            return Self::from_root(PathBuf::from(root));
         }
 
         if let Some(proj) = ProjectDirs::from("app", "dore", "dore") {
@@ -47,6 +53,12 @@ impl AppPaths {
             .unwrap_or_else(|_| PathBuf::from("."))
             .join(".dore");
         Self::in_root(&base)
+    }
+
+    /// Creates a self-contained [`AppPaths`] rooted inside `root` (alias for [`Self::in_root`]).
+    #[must_use]
+    pub fn from_root(root: PathBuf) -> Self {
+        Self::in_root(root)
     }
 
     /// Creates a self-contained [`AppPaths`] rooted inside `root` (useful for tests & portable runs).
@@ -92,5 +104,19 @@ impl AppPaths {
     #[must_use]
     pub fn database_file(&self) -> PathBuf {
         self.data_dir.join("dore.db")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_root_builds_expected_subdirectories() {
+        let p = AppPaths::from_root(PathBuf::from("/data/user/0/app.dore.mobile/files"));
+        assert!(p.config_dir.ends_with("config"));
+        assert!(p.data_dir.ends_with("data"));
+        assert!(p.cache_dir.ends_with("cache"));
+        assert!(p.logs_dir.ends_with("logs"));
     }
 }

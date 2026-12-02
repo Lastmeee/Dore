@@ -1911,6 +1911,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "dore-mobile"
+version = "0.1.1"
+dependencies = [
+ "dioxus",
+ "dore-audio",
+ "dore-core",
+ "dore-domain",
+ "dore-net",
+ "dore-platform",
+ "dore-provider-sc",
+ "dore-provider-yandex",
+ "dore-search",
+ "dore-storage",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "dore-net"
 version = "0.1.1"
 dependencies = [

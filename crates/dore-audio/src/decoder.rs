@@ -7,6 +7,7 @@ use dore_domain::ContainerHint;
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::codecs::registry::CodecRegistry;
+#[cfg(feature = "libopus")]
 use symphonia::core::common::Tier;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
@@ -14,6 +15,7 @@ use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Tr
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase};
+#[cfg(feature = "libopus")]
 use symphonia_adapter_libopus::OpusDecoder;
 
 /// Errors raised while probing, decoding, seeking, or playing audio streams.
@@ -65,6 +67,7 @@ pub struct DecodedStreamInfo {
 pub fn build_codec_registry() -> CodecRegistry {
     let mut registry = CodecRegistry::new();
     symphonia::default::register_enabled_codecs(&mut registry);
+    #[cfg(feature = "libopus")]
     registry.register_audio_decoder_at_tier::<OpusDecoder>(Tier::Fallback);
     registry
 }

@@ -1,0 +1,11 @@
+[application]
+name = "Dore Mobile"
+sub_package = "dore-mobile"
+asset_dir = "assets"
+
+[bundle]
+identifier = "app.dore.mobile"
+publisher = "Dore"
+category = "Music"
+copyright = "Copyright (c) 2026 Dore"
+short_description = "Dore - Mobile music player for Yandex Music and SoundCloud"

@@ -11,6 +11,7 @@ members = [
     "crates/dore-platform",
     "crates/dore-core",
     "apps/dore-desktop",
+    "apps/dore-mobile",
     "apps/dore-cli",
 ]
 

@@ -4,15 +4,21 @@
 //! reports [`SingleInstanceOutcome::AlreadyRunning`] so the new process can exit cleanly
 //! instead of competing over audio devices or SQLite locks.
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use single_instance::SingleInstance;
 
 /// Default cross-platform mutex/lock identifier for Dore Desktop.
 pub const DEFAULT_INSTANCE_ID: &str = "app.dore.desktop.single-instance";
 
 /// Active OS lock proving this process is the primary Dore instance.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub struct SingleInstanceGuard {
     _lock: SingleInstance,
 }
+
+/// Active OS lock placeholder on mobile targets (single-task managed by the OS).
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub struct SingleInstanceGuard;
 
 /// Outcome of attempting to acquire the single-instance lock.
 pub enum SingleInstanceOutcome {
@@ -25,6 +31,7 @@ pub enum SingleInstanceOutcome {
 }
 
 /// Acquires the OS single-instance lock for `app_id`.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 #[must_use]
 pub fn acquire_single_instance(app_id: &str) -> SingleInstanceOutcome {
     match SingleInstance::new(app_id) {
@@ -44,4 +51,11 @@ pub fn acquire_single_instance(app_id: &str) -> SingleInstanceOutcome {
             SingleInstanceOutcome::Unavailable(err.to_string())
         }
     }
+}
+
+/// On mobile targets, single-instance semantics are enforced by the OS (`android:launchMode="singleTask"`).
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+#[must_use]
+pub fn acquire_single_instance(_app_id: &str) -> SingleInstanceOutcome {
+    SingleInstanceOutcome::Primary(SingleInstanceGuard)
 }
