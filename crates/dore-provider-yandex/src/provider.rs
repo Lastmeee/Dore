@@ -7,11 +7,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Utc;
 use dore_domain::{
-    AccountInfo, AudioCodec, AuthProvider, LikedSyncSnapshot, MusicProvider, PlaylistDiff,
-    PlaylistDiffOp, ProviderError, ProviderKind, QualityPreference, RadioWaveProvider,
-    RemotePlaylistFull, RemotePlaylistSummary, ResolvedStream, SecretToken, StreamEncryption,
-    StreamSource, UnavailableReason, UnifiedTrack, UserLibraryProvider, WaveBatch,
-    WaveFeedbackEvent, WaveFeedbackKind, WaveSeed, WaveSession, WaveSettings,
+    AccountInfo, AudioCodec, AuthProvider, ImportedPlaylist, LikedSyncSnapshot, MusicProvider,
+    PlaylistDiff, PlaylistDiffOp, PlaylistImportProvider, ProviderError, ProviderKind,
+    QualityPreference, RadioWaveProvider, RemotePlaylistFull, RemotePlaylistSummary,
+    ResolvedStream, SecretToken, StreamEncryption, StreamSource, UnavailableReason, UnifiedTrack,
+    UserLibraryProvider, WaveBatch, WaveFeedbackEvent, WaveFeedbackKind, WaveSeed, WaveSession,
+    WaveSettings,
 };
 use dore_net::{Idempotency, NetClient, NetRequest};
 use http::{HeaderName, HeaderValue, header::ACCEPT_LANGUAGE};
@@ -32,6 +33,72 @@ use crate::dto::{
 
 const STATION_SESSION_PREFIX: &str = "station:";
 const CLIENT_HEADER_NAME: HeaderName = HeaderName::from_static("x-yandex-music-client");
+
+/// Parsed Yandex Music playlist URL target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum YandexPlaylistUrl {
+    /// Classic `/users/{owner}/playlists/{kind}` or `/iframe/playlist/{owner}/{kind}` URL.
+    UserKind {
+        /// Playlist owner login/UID.
+        owner: String,
+        /// Playlist numeric/string kind.
+        kind: String,
+    },
+    /// Modern `/playlists/{uuid}` share URL (e.g. `lk.xxxx` or UUID).
+    ShareUuid(String),
+}
+
+/// Parses a Yandex Music playlist URL (`https://music.yandex.ru/users/.../playlists/...`,
+/// `https://music.yandex.ru/playlists/...`, or `/iframe/playlist/...`).
+#[must_use]
+pub fn parse_yandex_playlist_url(raw: &str) -> Option<YandexPlaylistUrl> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else {
+        format!("https://{trimmed}")
+    };
+    let parsed = url::Url::parse(&with_scheme).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let is_ym_host = matches!(
+        host.as_str(),
+        "music.yandex.ru"
+            | "www.music.yandex.ru"
+            | "music.yandex.com"
+            | "music.yandex.by"
+            | "music.yandex.kz"
+    );
+    if !is_ym_host {
+        return None;
+    }
+
+    let segments: Vec<&str> = parsed
+        .path_segments()?
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    match segments.as_slice() {
+        ["users", owner, "playlists", kind] if !owner.is_empty() && !kind.is_empty() => {
+            Some(YandexPlaylistUrl::UserKind {
+                owner: (*owner).to_owned(),
+                kind: (*kind).to_owned(),
+            })
+        }
+        ["iframe", "playlist", owner, kind] if !owner.is_empty() && !kind.is_empty() => {
+            Some(YandexPlaylistUrl::UserKind {
+                owner: (*owner).to_owned(),
+                kind: (*kind).to_owned(),
+            })
+        }
+        ["playlists", uuid] if !uuid.is_empty() => {
+            Some(YandexPlaylistUrl::ShareUuid((*uuid).to_owned()))
+        }
+        _ => None,
+    }
+}
 
 #[derive(Debug, Default, Clone)]
 struct AuthState {
@@ -759,53 +826,7 @@ impl UserLibraryProvider for YandexMusicProvider {
         let path = format!("/users/{}/playlists/{playlist_kind}", account.uid);
         let req = NetRequest::get(ProviderKind::Yandex, self.endpoint(&path));
         let dto: YmPlaylistDto = self.send_envelope(req, Some(token), &path).await?;
-
-        let summary = dto.to_summary(&self.config.artwork_size).ok_or_else(|| {
-            ProviderError::ApiChanged("некорректный заголовок плейлиста".to_owned())
-        })?;
-
-        // Collect tracks in slot order, hydrating any bare `{ id, albumId }` entries via `POST /tracks`.
-        let mut resolved_slots: Vec<Option<UnifiedTrack>> = Vec::with_capacity(dto.tracks.len());
-        let mut missing_ids: Vec<(usize, String)> = Vec::new();
-
-        for (idx, slot) in dto.tracks.into_iter().enumerate() {
-            if let Some(track_dto) = slot.track
-                && let Some(unified) = track_dto.into_unified_track(&self.config.artwork_size)
-            {
-                resolved_slots.push(Some(unified));
-                continue;
-            }
-
-            resolved_slots.push(None);
-            if let Some(id_str) = slot.id.and_then(|id| id.as_non_empty_string()) {
-                let composite = match slot.album_id.and_then(|aid| aid.as_non_empty_string()) {
-                    Some(aid) => format!("{id_str}:{aid}"),
-                    None => id_str,
-                };
-                missing_ids.push((idx, composite));
-            }
-        }
-
-        if !missing_ids.is_empty() {
-            let ids_only: Vec<String> = missing_ids.iter().map(|(_, id)| id.clone()).collect();
-            let hydrated = self.get_tracks(&ids_only).await?;
-            let mut by_bare_id: HashMap<String, UnifiedTrack> = hydrated
-                .into_iter()
-                .map(|t| (strip_album_suffix(t.native_id()).to_owned(), t))
-                .collect();
-
-            for (slot_idx, composite_id) in missing_ids {
-                let bare = strip_album_suffix(&composite_id);
-                if let Some(track) = by_bare_id.remove(bare)
-                    && let Some(slot_ref) = resolved_slots.get_mut(slot_idx)
-                {
-                    *slot_ref = Some(track);
-                }
-            }
-        }
-
-        let tracks = resolved_slots.into_iter().flatten().collect();
-        Ok(RemotePlaylistFull { summary, tracks })
+        self.hydrate_playlist_dto(dto).await
     }
 
     async fn change_playlist(
@@ -1043,5 +1064,122 @@ impl RadioWaveProvider for YandexMusicProvider {
         let decorated = self.decorate_request(req, Some(token));
         let _ = self.net.send_bytes(decorated).await?;
         Ok(())
+    }
+}
+
+impl YandexMusicProvider {
+    async fn hydrate_playlist_dto(
+        &self,
+        dto: YmPlaylistDto,
+    ) -> Result<RemotePlaylistFull, ProviderError> {
+        let summary = dto.to_summary(&self.config.artwork_size).ok_or_else(|| {
+            ProviderError::ApiChanged("некорректный заголовок плейлиста".to_owned())
+        })?;
+
+        let mut resolved_slots: Vec<Option<UnifiedTrack>> = Vec::with_capacity(dto.tracks.len());
+        let mut missing_ids: Vec<(usize, String)> = Vec::new();
+
+        for (idx, slot) in dto.tracks.into_iter().enumerate() {
+            if let Some(track_dto) = slot.track
+                && let Some(unified) = track_dto.into_unified_track(&self.config.artwork_size)
+            {
+                resolved_slots.push(Some(unified));
+                continue;
+            }
+
+            resolved_slots.push(None);
+            if let Some(id_str) = slot.id.and_then(|id| id.as_non_empty_string()) {
+                let composite = match slot.album_id.and_then(|aid| aid.as_non_empty_string()) {
+                    Some(aid) => format!("{id_str}:{aid}"),
+                    None => id_str,
+                };
+                missing_ids.push((idx, composite));
+            }
+        }
+
+        if !missing_ids.is_empty() {
+            let ids_only: Vec<String> = missing_ids.iter().map(|(_, id)| id.clone()).collect();
+            let hydrated = self.get_tracks(&ids_only).await?;
+            let mut by_bare_id: HashMap<String, UnifiedTrack> = hydrated
+                .into_iter()
+                .map(|t| (strip_album_suffix(t.native_id()).to_owned(), t))
+                .collect();
+
+            for (slot_idx, composite_id) in missing_ids {
+                let bare = strip_album_suffix(&composite_id);
+                if let Some(track) = by_bare_id.remove(bare)
+                    && let Some(slot_ref) = resolved_slots.get_mut(slot_idx)
+                {
+                    *slot_ref = Some(track);
+                }
+            }
+        }
+
+        let tracks = resolved_slots.into_iter().flatten().collect();
+        Ok(RemotePlaylistFull { summary, tracks })
+    }
+}
+
+#[async_trait]
+impl PlaylistImportProvider for YandexMusicProvider {
+    async fn fetch_playlist_by_url(&self, url: &str) -> Result<ImportedPlaylist, ProviderError> {
+        let target = parse_yandex_playlist_url(url).ok_or_else(|| {
+            ProviderError::ApiChanged("Некорректная ссылка на плейлист Яндекс Музыки".to_owned())
+        })?;
+
+        let path = match target {
+            YandexPlaylistUrl::UserKind { owner, kind } => {
+                format!("/users/{owner}/playlists/{kind}")
+            }
+            YandexPlaylistUrl::ShareUuid(uuid) => format!("/playlist/{uuid}"),
+        };
+
+        let token = self.current_token().await;
+        let req = NetRequest::get(ProviderKind::Yandex, self.endpoint(&path));
+        let dto: YmPlaylistDto = self.send_envelope(req, token, &path).await?;
+        let full = self.hydrate_playlist_dto(dto).await?;
+        let cover_url = full
+            .summary
+            .cover_url
+            .or_else(|| full.tracks.first().and_then(|t| t.artwork_url.clone()));
+
+        Ok(ImportedPlaylist {
+            source_provider: ProviderKind::Yandex,
+            source_url: url.trim().to_owned(),
+            title: full.summary.title,
+            description: full.summary.description,
+            cover_url,
+            tracks: full.tracks,
+        })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_yandex_playlist_url_variants() {
+        assert_eq!(
+            parse_yandex_playlist_url("https://music.yandex.ru/users/yamusic-daily/playlists/1003?utm_source=share"),
+            Some(YandexPlaylistUrl::UserKind {
+                owner: "yamusic-daily".to_owned(),
+                kind: "1003".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse_yandex_playlist_url("music.yandex.by/iframe/playlist/alice/42/"),
+            Some(YandexPlaylistUrl::UserKind {
+                owner: "alice".to_owned(),
+                kind: "42".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse_yandex_playlist_url("https://music.yandex.ru/playlists/lk.8c2e1b44-1234-5678"),
+            Some(YandexPlaylistUrl::ShareUuid("lk.8c2e1b44-1234-5678".to_owned()))
+        );
+        assert_eq!(parse_yandex_playlist_url("https://soundcloud.com/a/sets/b"), None);
+        assert_eq!(parse_yandex_playlist_url("https://music.yandex.ru/album/123"), None);
     }
 }

@@ -15,4 +15,4 @@ pub use crypto::{
     decrypt_aes128_ctr_at_offset, sign_get_file_info,
 };
 pub use dto::normalize_yandex_image_uri;
-pub use provider::YandexMusicProvider;
+pub use provider::{YandexMusicProvider, YandexPlaylistUrl, parse_yandex_playlist_url};

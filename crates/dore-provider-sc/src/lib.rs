@@ -16,4 +16,4 @@ pub use hls::{
     ByteRangeSpec, HlsInitMap, HlsSegmentSpec, ParsedHlsManifest, parse_hls_media_playlist,
 };
 pub use metadata::{CleanedScMetadata, clean_soundcloud_metadata, upgrade_soundcloud_artwork_url};
-pub use provider::SoundCloudProvider;
+pub use provider::{SoundCloudProvider, parse_soundcloud_playlist_url};

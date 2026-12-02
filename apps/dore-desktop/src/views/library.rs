@@ -4,7 +4,9 @@ use dioxus::prelude::*;
 use dore_core::{LoadStatus, UiCommand};
 use dore_domain::{PlaylistOrigin, ProviderKind};
 
-use crate::components::icons::{IconCloud, IconHeart, IconLayers, IconPlus, IconRefresh};
+use crate::components::icons::{
+    IconCloud, IconHeart, IconLayers, IconLink, IconPlus, IconRefresh,
+};
 use crate::components::VirtualizedTrackList;
 use crate::state::{AppRoute, UiContext};
 
@@ -79,6 +81,12 @@ pub fn LibraryView() -> Element {
                         onclick: move |_| ctx.dispatch(UiCommand::RefreshLibrary),
                         IconRefresh { size: 14 }
                         "Синхронизировать"
+                    }
+                    button {
+                        class: "btn btn-secondary btn-sm",
+                        onclick: move |_| ctx.import_playlist_modal.set(true),
+                        IconLink { size: 14 }
+                        "Импорт по ссылке"
                     }
                     button {
                         class: "btn btn-primary btn-sm",

@@ -614,6 +614,23 @@ pub fn create_hybrid_playlist(
     })
 }
 
+/// Updates the stored `cover_url` for a playlist.
+pub fn update_playlist_cover(
+    conn: &Connection,
+    playlist_id: &str,
+    cover_url: Option<&str>,
+) -> Result<(), StorageError> {
+    let clean = cover_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let now = Utc::now().timestamp();
+    conn.execute(
+        "UPDATE playlists SET cover_url = ?2, updated_at = ?3 WHERE id = ?1",
+        params![playlist_id, clean, now],
+    )?;
+    Ok(())
+}
+
 /// Deletes a local hybrid playlist (refuses deleting cloud Yandex playlists).
 pub fn delete_hybrid_playlist(conn: &Connection, playlist_id: &str) -> Result<bool, StorageError> {
     let affected = conn.execute(

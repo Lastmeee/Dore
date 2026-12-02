@@ -1,8 +1,8 @@
 //! Modals (Create Hybrid Playlist, Add Track to Playlist), `ToastStack`, and `ErrorBoundary` fallback cards.
 
 use dioxus::prelude::*;
-use dore_core::{ToastKind, UiCommand};
-use dore_domain::PlaylistOrigin;
+use dore_core::{LoadStatus, ToastKind, UiCommand, detect_playlist_url_provider};
+use dore_domain::{PlaylistOrigin, ProviderKind};
 
 use crate::components::icons::{IconAlert, IconClose, IconCloud, IconLayers};
 use crate::state::UiContext;
@@ -68,6 +68,98 @@ pub fn CreatePlaylistModal() -> Element {
                             }
                         },
                         "Создать"
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn ImportPlaylistModal() -> Element {
+    let mut ctx = use_context::<UiContext>();
+    if !*ctx.import_playlist_modal.read() {
+        return rsx! {};
+    }
+
+    let mut url_input = use_signal(String::new);
+    let mut custom_title = use_signal(String::new);
+    let import_status = ctx.app.read().library.playlist_import_status.clone();
+    let is_loading = import_status == LoadStatus::Loading;
+    let detected = detect_playlist_url_provider(&url_input.read());
+
+    rsx! {
+        div {
+            class: "modal-backdrop",
+            onclick: move |_| {
+                if !is_loading {
+                    ctx.import_playlist_modal.set(false);
+                }
+            },
+            div {
+                class: "modal-card",
+                onclick: move |e| e.stop_propagation(),
+                div { style: "display: flex; align-items: center; justify-content: space-between;",
+                    h3 { style: "margin: 0; font-size: 18px;", "Импорт плейлиста по ссылке" }
+                    button {
+                        class: "icon-btn",
+                        disabled: is_loading,
+                        onclick: move |_| ctx.import_playlist_modal.set(false),
+                        IconClose {}
+                    }
+                }
+                p { style: "margin: 0; font-size: 12.5px; color: var(--ink-secondary);",
+                    "Вставьте ссылку на публичный плейлист Яндекс Музыки или SoundCloud — он сохранится как гибридный плейлист Dore."
+                }
+                input {
+                    class: "input-field",
+                    placeholder: "https://music.yandex.ru/users/.../playlists/... или soundcloud.com/.../sets/...",
+                    value: "{url_input}",
+                    disabled: is_loading,
+                    oninput: move |e| url_input.set(e.value()),
+                }
+                if let Some(prov) = detected {
+                    div { style: "display: flex; align-items: center; gap: 8px;",
+                        span { class: "badge badge-accent",
+                            match prov {
+                                ProviderKind::Yandex => "Определён: Яндекс Музыка",
+                                ProviderKind::SoundCloud => "Определён: SoundCloud",
+                            }
+                        }
+                    }
+                }
+                input {
+                    class: "input-field",
+                    placeholder: "Своё название (необязательно)",
+                    value: "{custom_title}",
+                    disabled: is_loading,
+                    oninput: move |e| custom_title.set(e.value()),
+                }
+                if let LoadStatus::Error(err) = &import_status {
+                    p { style: "margin: 0; font-size: 12px; color: var(--danger);", "{err}" }
+                }
+                div { style: "display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px;",
+                    button {
+                        class: "btn btn-secondary",
+                        disabled: is_loading,
+                        onclick: move |_| ctx.import_playlist_modal.set(false),
+                        "Отмена"
+                    }
+                    button {
+                        class: "btn btn-primary",
+                        disabled: is_loading || detected.is_none(),
+                        onclick: move |_| {
+                            let u = url_input.read().trim().to_owned();
+                            let t = custom_title.read().trim().to_owned();
+                            if !u.is_empty() {
+                                ctx.dispatch(UiCommand::ImportPlaylistByUrl {
+                                    url: u,
+                                    custom_title: if t.is_empty() { None } else { Some(t) },
+                                });
+                                ctx.import_playlist_modal.set(false);
+                            }
+                        },
+                        if is_loading { "Импортируем..." } else { "Импортировать" }
                     }
                 }
             }

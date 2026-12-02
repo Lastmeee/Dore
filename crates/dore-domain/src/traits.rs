@@ -4,8 +4,8 @@ use async_trait::async_trait;
 
 use crate::error::ProviderError;
 use crate::models::{
-    AccountInfo, LikedSyncSnapshot, PlaylistDiff, QualityPreference, RemotePlaylistFull,
-    RemotePlaylistSummary, UnifiedTrack,
+    AccountInfo, ImportedPlaylist, LikedSyncSnapshot, PlaylistDiff, QualityPreference,
+    RemotePlaylistFull, RemotePlaylistSummary, UnifiedTrack,
 };
 use crate::secret::SecretToken;
 use crate::stream::ResolvedStream;
@@ -106,6 +106,13 @@ pub trait RadioWaveProvider: Send + Sync {
         session: &WaveSession,
         event: WaveFeedbackEvent,
     ) -> Result<(), ProviderError>;
+}
+
+/// Imports a public/shared playlist by URL from a provider.
+#[async_trait]
+pub trait PlaylistImportProvider: Send + Sync {
+    /// Parses `url`, fetches the remote playlist, and hydrates all tracks in order.
+    async fn fetch_playlist_by_url(&self, url: &str) -> Result<ImportedPlaylist, ProviderError>;
 }
 
 #[cfg(test)]

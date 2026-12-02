@@ -397,6 +397,16 @@ impl Storage {
             .await
     }
 
+    /// Updates a playlist's cover artwork URL.
+    pub async fn update_playlist_cover(
+        &self,
+        playlist_id: String,
+        cover_url: Option<String>,
+    ) -> Result<(), StorageError> {
+        self.write(move |conn| repo::update_playlist_cover(conn, &playlist_id, cover_url.as_deref()))
+            .await
+    }
+
     /// Deletes a local hybrid Dore playlist.
     pub async fn delete_hybrid_playlist(&self, playlist_id: String) -> Result<bool, StorageError> {
         self.write(move |conn| repo::delete_hybrid_playlist(conn, &playlist_id))

@@ -70,6 +70,10 @@ pub struct ProviderBundle {
     pub yandex_wave: Option<Arc<dyn RadioWaveProvider>>,
     /// SoundCloud catalog & stream provider.
     pub soundcloud: Option<Arc<dyn MusicProvider>>,
+    /// Yandex Music URL playlist importer.
+    pub yandex_playlist_import: Option<Arc<dyn dore_domain::PlaylistImportProvider>>,
+    /// SoundCloud URL playlist importer.
+    pub sc_playlist_import: Option<Arc<dyn dore_domain::PlaylistImportProvider>>,
     /// Parallel unified search aggregator.
     pub search: Arc<SearchAggregator>,
 }
@@ -417,6 +421,10 @@ enum CoreInternalEvent {
         provider: ProviderKind,
         snapshot: ServerStatusSnapshot,
     },
+    PlaylistImported {
+        result: Result<dore_domain::ImportedPlaylist, String>,
+        custom_title: Option<String>,
+    },
     PersistSessionTick,
     ServiceStatus(ServiceStatusEvent),
     FeedbackUnauthorized,
@@ -427,6 +435,8 @@ struct DoreCoreActor {
     net: NetClient,
     yandex_auth: Option<Arc<dyn AuthProvider>>,
     yandex_wave: Option<Arc<dyn RadioWaveProvider>>,
+    yandex_playlist_import: Option<Arc<dyn dore_domain::PlaylistImportProvider>>,
+    sc_playlist_import: Option<Arc<dyn dore_domain::PlaylistImportProvider>>,
     search: Arc<SearchAggregator>,
     storage: Storage,
     credentials: CredentialStore,
@@ -534,6 +544,8 @@ impl DoreCoreActor {
             net: deps.providers.net,
             yandex_auth: deps.providers.yandex_auth,
             yandex_wave: deps.providers.yandex_wave,
+            yandex_playlist_import: deps.providers.yandex_playlist_import,
+            sc_playlist_import: deps.providers.sc_playlist_import,
             search: deps.providers.search,
             storage: deps.storage,
             credentials: deps.credentials,
@@ -1172,6 +1184,9 @@ impl DoreCoreActor {
             UiCommand::GenerateStressPlaylist { count } => {
                 self.generate_stress_playlist(count.clamp(100, 5_000)).await;
             }
+            UiCommand::ImportPlaylistByUrl { url, custom_title } => {
+                self.start_playlist_import(url, custom_title);
+            }
 
             // --- Settings, Lifecycle & Diagnostics ---
             UiCommand::UpdateSettings(next) => {
@@ -1510,6 +1525,12 @@ impl DoreCoreActor {
                     ProviderKind::SoundCloud => self.health.soundcloud_server = snapshot,
                 }
                 self.publish_health();
+            }
+            CoreInternalEvent::PlaylistImported {
+                result,
+                custom_title,
+            } => {
+                self.finish_playlist_import(result, custom_title).await;
             }
             CoreInternalEvent::PersistSessionTick => {
                 if self.state.playback == PlaybackStatus::Playing {
@@ -2265,6 +2286,8 @@ impl DoreCoreActor {
                     self.audio.update_net_client(bundle.net);
                     self.yandex_auth = bundle.yandex_auth;
                     self.yandex_wave = bundle.yandex_wave;
+                    self.yandex_playlist_import = bundle.yandex_playlist_import;
+                    self.sc_playlist_import = bundle.sc_playlist_import;
                     self.search = bundle.search;
                     self.resolver
                         .replace_providers(bundle.yandex_music.clone(), bundle.soundcloud.clone());
@@ -2612,4 +2635,128 @@ fn equalizer_settings_to_audio(
 fn bytes_to_mb(bytes: u64) -> u32 {
     let mb = bytes / (1024 * 1024);
     u32::try_from(mb).unwrap_or(u32::MAX)
+}
+
+impl DoreCoreActor {
+    fn start_playlist_import(&mut self, url: String, custom_title: Option<String>) {
+        let trimmed = url.trim().to_owned();
+        let Some(provider) = crate::contract::detect_playlist_url_provider(&trimmed) else {
+            let msg = "Поддерживаются ссылки на плейлисты Яндекс Музыки и SoundCloud".to_owned();
+            self.state.library.playlist_import_status = LoadStatus::Error(msg.clone());
+            self.push_toast(ToastKind::Error, msg);
+            self.publish_app();
+            return;
+        };
+
+        let importer = match provider {
+            ProviderKind::Yandex => self.yandex_playlist_import.clone(),
+            ProviderKind::SoundCloud => self.sc_playlist_import.clone(),
+        };
+        let Some(importer) = importer else {
+            let msg = "Импорт плейлистов для этого провайдера не настроен".to_owned();
+            self.state.library.playlist_import_status = LoadStatus::Error(msg.clone());
+            self.push_toast(ToastKind::Error, msg);
+            self.publish_app();
+            return;
+        };
+
+        self.state.library.playlist_import_status = LoadStatus::Loading;
+        self.publish_app();
+
+        let tx = self.internal_tx.clone();
+        tokio::spawn(async move {
+            let res = importer
+                .fetch_playlist_by_url(&trimmed)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(CoreInternalEvent::PlaylistImported {
+                result: res,
+                custom_title,
+            });
+        });
+    }
+
+    async fn finish_playlist_import(
+        &mut self,
+        result: Result<dore_domain::ImportedPlaylist, String>,
+        custom_title: Option<String>,
+    ) {
+        let imported = match result {
+            Ok(p) => p,
+            Err(err) => {
+                self.state.library.playlist_import_status = LoadStatus::Error(err.clone());
+                self.push_toast(ToastKind::Error, format!("Ошибка импорта: {err}"));
+                self.publish_app();
+                return;
+            }
+        };
+
+        if imported.tracks.is_empty() {
+            let msg = "Плейлист пуст или недоступен".to_owned();
+            self.state.library.playlist_import_status = LoadStatus::Error(msg.clone());
+            self.push_toast(ToastKind::Error, msg);
+            self.publish_app();
+            return;
+        }
+
+        let title = custom_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if imported.title.trim().is_empty() {
+                    "Импортированный плейлист".to_owned()
+                } else {
+                    imported.title.clone()
+                }
+            });
+
+        let summary = match self
+            .storage
+            .create_hybrid_playlist(title.clone(), imported.description.clone())
+            .await
+        {
+            Ok(s) => s,
+            Err(err) => {
+                let msg = err.to_string();
+                self.state.library.playlist_import_status = LoadStatus::Error(msg.clone());
+                self.push_toast(ToastKind::Error, msg);
+                self.publish_app();
+                return;
+            }
+        };
+
+        if let Err(err) = self
+            .storage
+            .replace_hybrid_playlist_tracks(summary.id.clone(), imported.tracks.clone())
+            .await
+        {
+            let msg = err.to_string();
+            self.state.library.playlist_import_status = LoadStatus::Error(msg.clone());
+            self.push_toast(ToastKind::Error, msg);
+            self.publish_app();
+            return;
+        }
+
+        if let Some(cover) = imported.cover_url {
+            let _ = self
+                .storage
+                .update_playlist_cover(summary.id.clone(), Some(cover))
+                .await;
+        }
+
+        self.reload_library_from_storage().await;
+        self.open_playlist(summary.id.clone()).await;
+        self.state.library.playlist_import_status = LoadStatus::Ready;
+        self.push_toast(
+            ToastKind::Success,
+            format!(
+                "Импортирован плейлист «{}» ({} треков)",
+                title,
+                imported.tracks.len()
+            ),
+        );
+        self.publish_app();
+    }
 }
