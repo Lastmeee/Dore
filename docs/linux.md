@@ -20,9 +20,9 @@ sudo apt-get install -y \
   libopus-dev
 ```
 
-### Arch Linux
+### Arch Linux / CachyOS
 ```bash
-sudo pacman -S --needed webkit2gtk-4.1 gtk3 libayatana-appindicator xdotool alsa-lib dbus openssl cmake opus pkgconf
+sudo pacman -S --needed base-devel webkit2gtk-4.1 gtk3 libayatana-appindicator xdotool alsa-lib dbus openssl cmake opus pkgconf
 ```
 
 ### Fedora

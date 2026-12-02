@@ -60,9 +60,9 @@
        libxdo-dev libasound2-dev libdbus-1-dev libssl-dev \
        pkg-config cmake libopus-dev
      ```
-   - **Arch Linux:**
+   - **Arch Linux / CachyOS (и другие Arch-based):**
      ```bash
-     sudo pacman -S --needed webkit2gtk-4.1 gtk3 libayatana-appindicator xdotool alsa-lib dbus openssl cmake opus pkgconf
+     sudo pacman -S --needed base-devel webkit2gtk-4.1 gtk3 libayatana-appindicator xdotool alsa-lib dbus openssl cmake opus pkgconf
      ```
    - **Fedora:**
      ```bash
@@ -72,15 +72,20 @@
 2. Соберите и запустите приложение из исходников (или соберите `.deb`-пакет):
 
    ```bash
-   # Запуск из исходников
-   cargo run -p dore-desktop
+   # Запуск релизной сборки из исходников (подойдёт для CachyOS, Arch, Fedora и т.д.)
+   cargo run --release -p dore-desktop
+
+   # Или только сборка бинарника в target/release/dore-desktop
+   cargo build --release -p dore-desktop
 
    # Режим разработки (hot-reload, требует dioxus-cli)
    dx serve --desktop -p dore-desktop
 
-   # Сборка релизного .deb-пакета
+   # Сборка релизного .deb-пакета (для Ubuntu / Debian)
    dx bundle --desktop --release -p dore-desktop --package-types deb
    ```
+
+На CachyOS и других Arch-дистрибутивах звук через PipeWire работает из коробки (`pipewire-alsa`), а хранение токена использует SecretService (`KWallet` на KDE Plasma или `gnome-keyring` на GNOME/Hyprland).
 
 > [!TIP]
 > Если на Wayland с проприетарными драйверами NVIDIA наблюдается чёрное окно или артефакты рендера, запускайте приложение с переменной `WEBKIT_DISABLE_DMABUF_RENDERER=1` (например, `WEBKIT_DISABLE_DMABUF_RENDERER=1 dore-desktop` или `WEBKIT_DISABLE_DMABUF_RENDERER=1 cargo run -p dore-desktop`). Подробнее о трее, MPRIS2 и Discord Rich Presence — в [docs/linux.md](docs/linux.md).
