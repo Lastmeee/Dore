@@ -233,7 +233,7 @@ impl OAuthWindowController {
             target_os = "ios",
             target_os = "android"
         ))]
-        let built = builder.build(&window);
+        let built: Result<_, String> = builder.build(&window).map_err(|err| err.to_string());
 
         #[cfg(not(any(
             target_os = "windows",
@@ -241,14 +241,12 @@ impl OAuthWindowController {
             target_os = "ios",
             target_os = "android"
         )))]
-        let built = {
+        let built: Result<_, String> = {
             use dioxus::desktop::tao::platform::unix::WindowExtUnix;
             use dioxus::desktop::wry::WebViewBuilderExtUnix;
             match window.default_vbox() {
-                Some(vbox) => builder.build_gtk(vbox),
-                None => Err(wry::Error::UnsupportedCustomProtocol(
-                    "missing GTK default vbox".to_owned(),
-                )),
+                Some(vbox) => builder.build_gtk(vbox).map_err(|err| err.to_string()),
+                None => Err("missing GTK default vbox".to_owned()),
             }
         };
 

@@ -695,7 +695,7 @@ fn App() -> Element {
                                     last_mini_shown_at = Some(std::time::Instant::now());
                                 }
                             } else if let Some(tx) = &tx_opt {
-                                let mut wb = WindowBuilder::new()
+                                let wb = WindowBuilder::new()
                                     .with_title("Dore Mini Player")
                                     .with_decorations(false)
                                     .with_resizable(false)
@@ -703,10 +703,10 @@ fn App() -> Element {
                                     .with_inner_size(LogicalSize::new(324.0, 196.0))
                                     .with_position(target_pos);
                                 #[cfg(target_os = "windows")]
-                                {
+                                let wb = {
                                     use dioxus::desktop::tao::platform::windows::WindowBuilderExtWindows;
-                                    wb = wb.with_skip_taskbar(true);
-                                }
+                                    wb.with_skip_taskbar(true)
+                                };
                                 let cfg = Config::new()
                                     .with_window(wb)
                                     .with_background_color((13, 15, 24, 255));
