@@ -78,7 +78,7 @@ pub enum AudioInputSource {
         /// Optional extension hint (e.g. `"flac"`, `"mp3"`, `"opus"`).
         extension_hint: Option<String>,
     },
-    /// Local audio file on disk (zero-copy seekable `std::fs::File`).
+    /// Local or offline-downloaded audio file on disk (zero-copy seekable `std::fs::File`).
     LocalFile {
         /// Path to the audio file on disk.
         path: PathBuf,

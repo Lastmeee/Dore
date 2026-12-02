@@ -5,7 +5,9 @@ use dioxus::prelude::*;
 use dore_core::{LoadStatus, UiCommand};
 use dore_domain::PlaylistOrigin;
 
-use crate::components::icons::{IconCloud, IconLayers, IconPlay, IconRefresh, IconTrash};
+use crate::components::icons::{
+    IconCloud, IconDownload, IconLayers, IconPlay, IconRefresh, IconTrash,
+};
 use crate::components::{TrackRowEditActions, VirtualizedTrackList};
 use crate::state::{AppRoute, UiContext, format_duration_ms};
 
@@ -139,6 +141,17 @@ pub fn PlaylistView(playlist_id: String) -> Element {
                                     "Слушать"
                                 }
 
+                                button {
+                                    class: "btn btn-secondary",
+                                    disabled: is_empty,
+                                    onclick: {
+                                        let p = pid.clone();
+                                        move |_| ctx.dispatch(UiCommand::DownloadPlaylistOffline(p.clone()))
+                                    },
+                                    IconDownload { size: 14 }
+                                    "Скачать офлайн"
+                                }
+
                                 if !is_hybrid {
                                     button {
                                         class: "btn btn-secondary",
@@ -186,7 +199,7 @@ pub fn PlaylistView(playlist_id: String) -> Element {
                             tracks,
                             viewport_height_px: 520.0,
                             edit: Some(TrackRowEditActions {
-                                playlist_id: pid,
+                                playlist_id: pid.clone(),
                                 allow_reorder: is_hybrid,
                                 allow_remove: true,
                             }),

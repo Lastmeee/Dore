@@ -648,6 +648,50 @@ impl MockCoreActor {
                 self.push_toast(ToastKind::Info, "Локальный трек удалён");
                 self.publish_app();
             }
+            UiCommand::DownloadTrackOffline(track) => {
+                let uri = track.uri.clone();
+                if self.app.library.offline_uris.insert(uri) {
+                    self.app.library.offline_tracks.insert(0, track);
+                    self.app.library.offline_total_bytes =
+                        self.app.library.offline_total_bytes.saturating_add(4_200_000);
+                    self.push_toast(ToastKind::Success, "Трек сохранён офлайн (Mock)");
+                    self.publish_app();
+                }
+            }
+            UiCommand::DownloadPlaylistOffline(playlist_id) => {
+                if let Some(pl) = self.hybrid_playlists.get(&playlist_id).cloned() {
+                    let mut added = 0usize;
+                    for item in pl.items {
+                        if self.app.library.offline_uris.insert(item.track.uri.clone()) {
+                            self.app.library.offline_tracks.insert(0, item.track);
+                            self.app.library.offline_total_bytes =
+                                self.app.library.offline_total_bytes.saturating_add(4_200_000);
+                            added = added.saturating_add(1);
+                        }
+                    }
+                    self.push_toast(
+                        ToastKind::Success,
+                        format!("Скачано офлайн: {added} треков (Mock)"),
+                    );
+                    self.publish_app();
+                }
+            }
+            UiCommand::RemoveOfflineTrack(uri) => {
+                if self.app.library.offline_uris.remove(&uri) {
+                    self.app.library.offline_tracks.retain(|t| t.uri != uri);
+                    self.app.library.offline_total_bytes =
+                        self.app.library.offline_total_bytes.saturating_sub(4_200_000);
+                    self.push_toast(ToastKind::Info, "Офлайн-загрузка удалена");
+                    self.publish_app();
+                }
+            }
+            UiCommand::ClearAllOfflineDownloads => {
+                self.app.library.offline_uris.clear();
+                self.app.library.offline_tracks.clear();
+                self.app.library.offline_total_bytes = 0;
+                self.push_toast(ToastKind::Info, "Все офлайн-загрузки удалены");
+                self.publish_app();
+            }
             UiCommand::UpdateSettings(settings) => {
                 self.app.settings = settings;
                 self.push_toast(ToastKind::Success, "Настройки сохранены");

@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::error::StorageError;
 
 /// Latest SQLite schema version supported by this build.
-pub const LATEST_SCHEMA_VERSION: i64 = 2;
+pub const LATEST_SCHEMA_VERSION: i64 = 3;
 
 struct Migration {
     version: i64,
@@ -131,6 +131,24 @@ CREATE TABLE IF NOT EXISTS local_tracks (
 
 CREATE INDEX IF NOT EXISTS idx_local_tracks_added
     ON local_tracks(added_at DESC, track_uri);
+"#,
+},
+Migration {
+    version: 3,
+    sql: r#"
+CREATE TABLE IF NOT EXISTS offline_downloads (
+    track_uri TEXT PRIMARY KEY REFERENCES tracks_catalog(track_uri) ON DELETE CASCADE,
+    file_path TEXT NOT NULL,
+    file_size_bytes INTEGER NOT NULL DEFAULT 0,
+    codec TEXT NOT NULL DEFAULT '',
+    container TEXT NOT NULL DEFAULT '',
+    bitrate_kbps INTEGER,
+    quality TEXT NOT NULL DEFAULT 'lossless',
+    downloaded_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_offline_downloads_at
+    ON offline_downloads(downloaded_at DESC, track_uri);
 "#,
 }];
 

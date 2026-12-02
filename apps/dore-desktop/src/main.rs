@@ -351,6 +351,7 @@ async fn build_live_core(
         initial_settings: settings,
         settings_path: Some(settings_path),
         audio_config,
+        offline_dir: Some(paths.data_dir.join("offline")),
         has_initial_token,
         safe_mode: startup_report.safe_mode,
         previous_crash_report: startup_report.previous_crash_report.clone(),

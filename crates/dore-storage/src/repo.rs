@@ -1590,6 +1590,58 @@ pub fn upsert_local_track(
     Ok(())
 }
 
+/// Persisted offline-downloaded track metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfflineDownloadRecord {
+    /// Track URI (`dore://yandex/...` or `dore://soundcloud/...`).
+    pub track_uri: TrackUri,
+    /// Path to the decrypted/assembled audio file on disk.
+    pub file_path: std::path::PathBuf,
+    /// File size in bytes.
+    pub file_size_bytes: u64,
+    /// Codec label (`"FLAC"`, `"AAC"`, `"MP3"`, `"OPUS"`).
+    pub codec: String,
+    /// Container slug (`"flac"`, `"mp3"`, `"aac"`, `"mp4"`, `"ogg"`).
+    pub container: String,
+    /// Optional bitrate in kbps.
+    pub bitrate_kbps: Option<u32>,
+    /// Requested quality label.
+    pub quality: String,
+    /// UTC timestamp when downloaded.
+    pub downloaded_at: DateTime<Utc>,
+}
+
+/// Inserts or updates an offline download record along with its `tracks_catalog` entry.
+pub fn upsert_offline_download(
+    conn: &mut Connection,
+    track: &UnifiedTrack,
+    record: &OfflineDownloadRecord,
+) -> Result<(), StorageError> {
+    let tx = conn.transaction()?;
+    upsert_track_tx(&tx, track)?;
+    let path_str = record.file_path.to_string_lossy().into_owned();
+    let size_i64 = i64::try_from(record.file_size_bytes).unwrap_or(i64::MAX);
+    let bitrate_i64 = record.bitrate_kbps.map(i64::from);
+    let ts = record.downloaded_at.timestamp();
+    tx.execute(
+        "INSERT OR REPLACE INTO offline_downloads
+         (track_uri, file_path, file_size_bytes, codec, container, bitrate_kbps, quality, downloaded_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            record.track_uri.to_string(),
+            path_str,
+            size_i64,
+            record.codec,
+            record.container,
+            bitrate_i64,
+            record.quality,
+            ts
+        ],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// Lists all imported local tracks (most recently added first).
 pub fn list_local_tracks(conn: &Connection) -> Result<Vec<UnifiedTrack>, StorageError> {
     let sql = format!(
@@ -1597,6 +1649,61 @@ pub fn list_local_tracks(conn: &Connection) -> Result<Vec<UnifiedTrack>, Storage
          FROM local_tracks lt
          JOIN tracks_catalog tc ON tc.track_uri = lt.track_uri
          ORDER BY lt.added_at DESC, lt.track_uri ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], |row| row_to_track(row, 0))?;
+    let mut tracks = Vec::new();
+    for row in rows {
+        tracks.push(row?);
+    }
+    Ok(tracks)
+}
+
+/// Fetches an offline download record by `track_uri`.
+pub fn get_offline_download(
+    conn: &Connection,
+    track_uri: &TrackUri,
+) -> Result<Option<OfflineDownloadRecord>, StorageError> {
+    let row = conn
+        .query_row(
+            "SELECT track_uri, file_path, file_size_bytes, codec, container, bitrate_kbps, quality, downloaded_at
+             FROM offline_downloads WHERE track_uri = ?1",
+            params![track_uri.to_string()],
+            |r| {
+                let uri_str: String = r.get(0)?;
+                let path_str: String = r.get(1)?;
+                let size_i64: i64 = r.get(2)?;
+                let codec: String = r.get(3)?;
+                let container: String = r.get(4)?;
+                let bitrate: Option<i64> = r.get(5)?;
+                let quality: String = r.get(6)?;
+                let ts: i64 = r.get(7)?;
+                let parsed_uri = uri_str
+                    .parse::<TrackUri>()
+                    .unwrap_or_else(|_| track_uri.clone());
+                Ok(OfflineDownloadRecord {
+                    track_uri: parsed_uri,
+                    file_path: std::path::PathBuf::from(path_str),
+                    file_size_bytes: u64::try_from(size_i64.max(0)).unwrap_or(0),
+                    codec,
+                    container,
+                    bitrate_kbps: bitrate.and_then(|b| u32::try_from(b).ok()),
+                    quality,
+                    downloaded_at: ts_to_utc(ts),
+                })
+            },
+        )
+        .optional()?;
+    Ok(row)
+}
+
+/// Lists all offline-downloaded tracks (most recently downloaded first).
+pub fn list_offline_tracks(conn: &Connection) -> Result<Vec<UnifiedTrack>, StorageError> {
+    let sql = format!(
+        "SELECT {TRACK_SELECT_COLS}
+         FROM offline_downloads od
+         JOIN tracks_catalog tc ON tc.track_uri = od.track_uri
+         ORDER BY od.downloaded_at DESC, od.track_uri ASC"
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], |row| row_to_track(row, 0))?;
@@ -1649,4 +1756,47 @@ pub fn remove_local_track(conn: &mut Connection, track_uri: &TrackUri) -> Result
     }
     tx.commit()?;
     Ok(removed > 0)
+}
+
+/// Deletes a single offline download record and returns its `file_path` if it existed.
+pub fn delete_offline_download(
+    conn: &Connection,
+    track_uri: &TrackUri,
+) -> Result<Option<std::path::PathBuf>, StorageError> {
+    let path: Option<String> = conn
+        .query_row(
+            "SELECT file_path FROM offline_downloads WHERE track_uri = ?1",
+            params![track_uri.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    conn.execute(
+        "DELETE FROM offline_downloads WHERE track_uri = ?1",
+        params![track_uri.to_string()],
+    )?;
+    Ok(path.map(std::path::PathBuf::from))
+}
+
+/// Clears all offline download records and returns all previously tracked `file_path`s.
+pub fn clear_all_offline_downloads(
+    conn: &Connection,
+) -> Result<Vec<std::path::PathBuf>, StorageError> {
+    let mut stmt = conn.prepare("SELECT file_path FROM offline_downloads")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut paths = Vec::new();
+    for row in rows {
+        paths.push(std::path::PathBuf::from(row?));
+    }
+    conn.execute("DELETE FROM offline_downloads", [])?;
+    Ok(paths)
+}
+
+/// Returns total bytes used by all tracked offline downloads.
+pub fn offline_storage_total_bytes(conn: &Connection) -> Result<u64, StorageError> {
+    let total: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(file_size_bytes), 0) FROM offline_downloads",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(u64::try_from(total.max(0)).unwrap_or(0))
 }

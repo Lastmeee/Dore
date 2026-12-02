@@ -18,6 +18,8 @@ pub fn SettingsView() -> Element {
     let app = ctx.app.read();
     let settings = app.settings.clone();
     let auth = app.auth.clone();
+    let offline_bytes = app.library.offline_total_bytes;
+    let offline_count = app.library.offline_tracks.len();
     let is_mock = app.is_mock_audio;
     let fault_sim = app.fault_simulation;
     drop(app);
@@ -231,6 +233,21 @@ pub fn SettingsView() -> Element {
                                 onclick: move |_| ctx.dispatch(UiCommand::ClearAudioCache),
                                 "Очистить кеш"
                             }
+                        }
+                    }
+
+                    div { class: "settings-row",
+                        div { class: "settings-label",
+                            strong { "Офлайн-загрузки" }
+                            span { class: "tabular-nums",
+                                "Скачано треков: {offline_count} · {((offline_bytes as f64) / (1024.0 * 1024.0)):.1} МБ"
+                            }
+                        }
+                        button {
+                            class: "btn btn-secondary btn-sm",
+                            disabled: offline_count == 0,
+                            onclick: move |_| ctx.dispatch(UiCommand::ClearAllOfflineDownloads),
+                            "Удалить офлайн-треки"
                         }
                     }
 

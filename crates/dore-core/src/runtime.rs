@@ -126,6 +126,8 @@ pub struct DoreCoreConfig {
     pub settings_path: Option<PathBuf>,
     /// Streaming audio engine configuration.
     pub audio_config: AudioEngineConfig,
+    /// Optional directory where offline-downloaded tracks are stored.
+    pub offline_dir: Option<PathBuf>,
     /// Whether Yandex provider was pre-seeded with a saved token at startup.
     pub has_initial_token: bool,
     /// Safe Mode flag (2+ consecutive startup crashes: skips auto-sync and queue restoration).
@@ -415,6 +417,14 @@ enum CoreInternalEvent {
         start_paused: bool,
         start_position: Duration,
     },
+    OfflineTrackLoaded {
+        generation: u64,
+        track: UnifiedTrack,
+        file_path: PathBuf,
+        codec_label: String,
+        start_paused: bool,
+        start_position: Duration,
+    },
     PreparedLocalTrack {
         track: UnifiedTrack,
         file_path: PathBuf,
@@ -423,6 +433,19 @@ enum CoreInternalEvent {
         added: usize,
         skipped: usize,
         first_error: Option<String>,
+    },
+    PreparedOfflineTrack {
+        track: UnifiedTrack,
+        file_path: PathBuf,
+    },
+    OfflineDownloadProgress {
+        uri: TrackUri,
+        pct: u8,
+    },
+    OfflineDownloadFinished {
+        track: UnifiedTrack,
+        quiet: bool,
+        result: Result<dore_storage::OfflineDownloadRecord, String>,
     },
     WaveBatchArrived {
         is_start: bool,
@@ -471,6 +494,7 @@ struct DoreCoreActor {
     sync_engine: LibrarySyncEngine,
     wave_ctrl: Arc<tokio::sync::Mutex<RotorWaveController>>,
     supervisor: Arc<Supervisor>,
+    download_semaphore: Arc<tokio::sync::Semaphore>,
 
     _cmd_tx: mpsc::Sender<UiCommand>,
     internal_tx: mpsc::UnboundedSender<CoreInternalEvent>,
@@ -579,6 +603,7 @@ impl DoreCoreActor {
             sync_engine,
             wave_ctrl,
             supervisor,
+            download_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
             _cmd_tx: cmd_tx,
             internal_tx,
             state: initial_state,
@@ -1221,6 +1246,46 @@ impl DoreCoreActor {
                     }
                 }
             }
+            UiCommand::DownloadTrackOffline(track) => {
+                self.enqueue_offline_download(track, false);
+            }
+            UiCommand::DownloadPlaylistOffline(playlist_id) => {
+                self.download_playlist_offline(playlist_id).await;
+            }
+            UiCommand::RemoveOfflineTrack(uri) => {
+                match self.storage.delete_offline_download(uri).await {
+                    Ok(Some(path)) => {
+                        let _ = tokio::fs::remove_file(path).await;
+                        self.reload_library_from_storage().await;
+                        self.push_toast(ToastKind::Info, "Офлайн-загрузка удалена".to_owned());
+                        self.publish_app();
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        self.push_toast(ToastKind::Error, err.to_string());
+                        self.publish_app();
+                    }
+                }
+            }
+            UiCommand::ClearAllOfflineDownloads => {
+                match self.storage.clear_all_offline_downloads().await {
+                    Ok(paths) => {
+                        for p in paths {
+                            let _ = tokio::fs::remove_file(p).await;
+                        }
+                        self.reload_library_from_storage().await;
+                        self.push_toast(
+                            ToastKind::Info,
+                            "Все офлайн-загрузки удалены".to_owned(),
+                        );
+                        self.publish_app();
+                    }
+                    Err(err) => {
+                        self.push_toast(ToastKind::Error, err.to_string());
+                        self.publish_app();
+                    }
+                }
+            }
 
             // --- Settings, Lifecycle & Diagnostics ---
             UiCommand::UpdateSettings(next) => {
@@ -1495,11 +1560,65 @@ impl DoreCoreActor {
                     start_position,
                 );
             }
+            CoreInternalEvent::OfflineTrackLoaded {
+                generation,
+                track,
+                file_path,
+                codec_label,
+                start_paused,
+                start_position,
+            } => {
+                if generation != self.play_generation {
+                    return;
+                }
+                let ext = file_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_ascii_lowercase);
+                self.state.active_codec_label = Some(if codec_label.is_empty() {
+                    "ОФЛАЙН".to_owned()
+                } else {
+                    format!("ОФЛАЙН · {codec_label}")
+                });
+                self.publish_app();
+                self.audio.load_and_play(
+                    TrackLoadRequest {
+                        track_uri: track.uri.clone(),
+                        source: AudioInputSource::LocalFile {
+                            path: file_path,
+                            container_hint: None,
+                            extension_hint: ext,
+                        },
+                        duration_hint: (track.duration_ms > 0)
+                            .then(|| Duration::from_millis(track.duration_ms)),
+                        loudness: track.loudness,
+                    },
+                    start_paused,
+                    start_position,
+                );
+            }
             CoreInternalEvent::PreparedLocalTrack { track, file_path } => {
                 if !file_path.is_file() {
                     self.queue.clear_prepared_marker();
                     return;
                 }
+                let ext = file_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_ascii_lowercase);
+                self.audio.prepare_next(TrackLoadRequest {
+                    track_uri: track.uri.clone(),
+                    source: AudioInputSource::LocalFile {
+                        path: file_path,
+                        container_hint: None,
+                        extension_hint: ext,
+                    },
+                    duration_hint: (track.duration_ms > 0)
+                        .then(|| Duration::from_millis(track.duration_ms)),
+                    loudness: track.loudness,
+                });
+            }
+            CoreInternalEvent::PreparedOfflineTrack { track, file_path } => {
                 let ext = file_path
                     .extension()
                     .and_then(|e| e.to_str())
@@ -1539,6 +1658,43 @@ impl DoreCoreActor {
                         ToastKind::Info,
                         "Поддерживаемые аудиофайлы не найдены".to_owned(),
                     );
+                }
+                self.publish_app();
+            }
+            CoreInternalEvent::OfflineDownloadProgress { uri, pct } => {
+                self.state.library.downloading_uris.insert(uri, pct);
+                self.publish_app();
+            }
+            CoreInternalEvent::OfflineDownloadFinished {
+                track,
+                quiet,
+                result,
+            } => {
+                self.state.library.downloading_uris.remove(&track.uri);
+                match result {
+                    Ok(record) => {
+                        if let Err(err) = self
+                            .storage
+                            .upsert_offline_download(track.clone(), record)
+                            .await
+                        {
+                            self.push_toast(ToastKind::Error, err.to_string());
+                        } else {
+                            self.reload_library_from_storage().await;
+                            if !quiet {
+                                self.push_toast(
+                                    ToastKind::Success,
+                                    format!("Скачан офлайн: {}", track.title),
+                                );
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        self.push_toast(
+                            ToastKind::Error,
+                            format!("Ошибка скачивания «{}»: {err}", track.title),
+                        );
+                    }
                 }
                 self.publish_app();
             }
@@ -1909,6 +2065,26 @@ impl DoreCoreActor {
                 return;
             }
 
+            // Offline-first: play directly from disk if already downloaded!
+            if let Ok(Some(offline_rec)) =
+                storage.get_offline_download(hydrated_track.uri.clone()).await
+            {
+                if offline_rec.file_path.is_file() {
+                    let _ = tx.send(CoreInternalEvent::OfflineTrackLoaded {
+                        generation,
+                        track: hydrated_track,
+                        file_path: offline_rec.file_path,
+                        codec_label: offline_rec.codec,
+                        start_paused,
+                        start_position,
+                    });
+                    return;
+                }
+                let _ = storage
+                    .delete_offline_download(hydrated_track.uri.clone())
+                    .await;
+            }
+
             let res = resolver.resolve(&hydrated_track.uri).await;
             let _ = tx.send(CoreInternalEvent::StreamResolved {
                 generation,
@@ -1942,6 +2118,16 @@ impl DoreCoreActor {
                         file_path,
                     });
                 }
+                return;
+            }
+
+            if let Ok(Some(offline_rec)) = storage.get_offline_download(hydrated.uri.clone()).await
+                && offline_rec.file_path.is_file()
+            {
+                let _ = tx.send(CoreInternalEvent::PreparedOfflineTrack {
+                    track: hydrated,
+                    file_path: offline_rec.file_path,
+                });
                 return;
             }
 
@@ -2279,6 +2465,14 @@ impl DoreCoreActor {
         }
         if let Ok(local) = self.storage.list_local_tracks().await {
             self.state.library.local_tracks = local;
+        }
+        if let Ok(offline) = self.storage.list_offline_tracks().await {
+            let uris: HashSet<TrackUri> = offline.iter().map(|t| t.uri.clone()).collect();
+            self.state.library.offline_tracks = offline;
+            self.state.library.offline_uris = uris;
+        }
+        if let Ok(total_bytes) = self.storage.offline_storage_total_bytes().await {
+            self.state.library.offline_total_bytes = total_bytes;
         }
         if let Ok(pending) = self.storage.outbox_pending_count().await {
             self.state.library.sync_pending_count = pending;
@@ -3022,6 +3216,157 @@ impl DoreCoreActor {
             });
         });
     }
+
+    fn enqueue_offline_download(&mut self, track: UnifiedTrack, quiet: bool) {
+        if track.provider() == ProviderKind::Local {
+            if !quiet {
+                self.push_toast(
+                    ToastKind::Info,
+                    "Локальный трек уже находится на диске".to_owned(),
+                );
+                self.publish_app();
+            }
+            return;
+        }
+        if !track.availability.is_full_track() {
+            if !quiet {
+                self.push_toast(
+                    ToastKind::Error,
+                    "Этот трек недоступен для офлайн-скачивания".to_owned(),
+                );
+                self.publish_app();
+            }
+            return;
+        }
+        if self.state.library.offline_uris.contains(&track.uri)
+            || self.state.library.downloading_uris.contains_key(&track.uri)
+        {
+            return;
+        }
+        let Some(offline_dir) = self.config.offline_dir.clone() else {
+            self.push_toast(
+                ToastKind::Error,
+                "Папка офлайн-загрузок не настроена".to_owned(),
+            );
+            self.publish_app();
+            return;
+        };
+
+        self.state
+            .library
+            .downloading_uris
+            .insert(track.uri.clone(), 0);
+        self.publish_app();
+
+        let resolver = Arc::clone(&self.resolver);
+        let net = self.net.clone();
+        let semaphore = Arc::clone(&self.download_semaphore);
+        let tx = self.internal_tx.clone();
+        let quality = self.state.settings.quality;
+
+        tokio::spawn(async move {
+            let Ok(_permit) = semaphore.acquire_owned().await else {
+                return;
+            };
+
+            let resolved = match resolver.resolve(&track.uri).await {
+                Ok(r) => r,
+                Err(err) => {
+                    let _ = tx.send(CoreInternalEvent::OfflineDownloadFinished {
+                        track,
+                        quiet,
+                        result: Err(err.to_string()),
+                    });
+                    return;
+                }
+            };
+
+            let container = match &resolved.source {
+                dore_domain::StreamSource::Progressive { container, .. } => *container,
+                dore_domain::StreamSource::Hls { container, .. } => *container,
+            };
+            let ext = dore_audio::offline_file_extension(container);
+            let filename = format!(
+                "{}_{}.{}",
+                track.provider().as_str(),
+                hash_offline_id(track.native_id()),
+                ext
+            );
+            let target_path = offline_dir.join(filename);
+            let uri_for_prog = track.uri.clone();
+            let tx_prog = tx.clone();
+
+            let dl_res = dore_audio::download_resolved_stream_to_file(
+                &net,
+                track.provider(),
+                &resolved,
+                &target_path,
+                move |pct| {
+                    let _ = tx_prog.send(CoreInternalEvent::OfflineDownloadProgress {
+                        uri: uri_for_prog.clone(),
+                        pct,
+                    });
+                },
+            )
+            .await;
+
+            let mapped = dl_res.map(|ok| dore_storage::OfflineDownloadRecord {
+                track_uri: track.uri.clone(),
+                file_path: ok.file_path,
+                file_size_bytes: ok.bytes_written,
+                codec: format!("{:?}", ok.codec).to_ascii_uppercase(),
+                container: dore_audio::offline_file_extension(ok.container).to_owned(),
+                bitrate_kbps: ok.bitrate_kbps,
+                quality: format!("{quality:?}").to_ascii_lowercase(),
+                downloaded_at: chrono::Utc::now(),
+            });
+
+            let _ = tx.send(CoreInternalEvent::OfflineDownloadFinished {
+                track,
+                quiet,
+                result: mapped,
+            });
+        });
+    }
+
+    async fn download_playlist_offline(&mut self, playlist_id: String) {
+        let Ok(Some(pl)) = self.storage.get_playlist(playlist_id).await else {
+            self.push_toast(ToastKind::Error, "Плейлист не найден".to_owned());
+            self.publish_app();
+            return;
+        };
+
+        let tracks: Vec<UnifiedTrack> = pl
+            .items
+            .into_iter()
+            .map(|i| i.track)
+            .filter(|t| {
+                t.provider() != ProviderKind::Local
+                    && t.availability.is_full_track()
+                    && !self.state.library.offline_uris.contains(&t.uri)
+                    && !self.state.library.downloading_uris.contains_key(&t.uri)
+            })
+            .collect();
+
+        let count = tracks.len();
+        if count == 0 {
+            self.push_toast(
+                ToastKind::Info,
+                "Все доступные треки плейлиста уже скачаны".to_owned(),
+            );
+            self.publish_app();
+            return;
+        }
+
+        for t in tracks {
+            self.enqueue_offline_download(t, true);
+        }
+        self.push_toast(
+            ToastKind::Info,
+            format!("Начата офлайн-загрузка плейлиста ({count} треков)"),
+        );
+        self.publish_app();
+    }
 }
 
 fn collect_audio_files(inputs: &[PathBuf]) -> Vec<PathBuf> {
@@ -3064,6 +3409,15 @@ fn hash_local_path(path: &std::path::Path) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(path.to_string_lossy().as_bytes());
+    let digest = hasher.finalize();
+    let full = hex::encode(digest);
+    full.chars().take(24).collect()
+}
+
+fn hash_offline_id(native_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(native_id.as_bytes());
     let digest = hasher.finalize();
     let full = hex::encode(digest);
     full.chars().take(24).collect()
